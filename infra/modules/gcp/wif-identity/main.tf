@@ -91,3 +91,14 @@ resource "google_project_iam_member" "write" {
     }
   }
 }
+
+resource "terraform_data" "guard" {
+  input = var.project_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_project_id == null || var.project_id == var.expected_project_id
+      error_message = "Refusing to run against a different GCP project (self-guarding, I1)."
+    }
+  }
+}

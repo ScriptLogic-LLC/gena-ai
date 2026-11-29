@@ -1,3 +1,9 @@
+variable "expected_project_id" {
+  type        = string
+  default     = null
+  description = "Optional expected GCP project ID; the module refuses to apply against any other project (self-guarding, I1)."
+}
+
 variable "org" {
   type        = string
   description = "Organization short name (naming prefix, build.mdc §8)."

@@ -76,3 +76,14 @@ resource "google_iam_deny_policy" "baseline" {
 }
 
 # Outputs moved to outputs.tf (module structure consistency, build.mdc §4).
+
+resource "terraform_data" "guard" {
+  input = var.org_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_project_id == null || var.org_id == var.expected_project_id
+      error_message = "Refusing to run against a different GCP organization/project (self-guarding, I1)."
+    }
+  }
+}

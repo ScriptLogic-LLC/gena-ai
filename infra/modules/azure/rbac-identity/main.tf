@@ -60,3 +60,14 @@ resource "azurerm_role_assignment" "write" {
   role_definition_name = var.elevated_role_name
   principal_id         = azuread_service_principal.write[0].object_id
 }
+
+resource "terraform_data" "guard" {
+  input = var.subscription_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_subscription_id == null || var.subscription_id == var.expected_subscription_id
+      error_message = "Refusing to run against a different Azure subscription (self-guarding, I1)."
+    }
+  }
+}

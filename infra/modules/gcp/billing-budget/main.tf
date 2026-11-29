@@ -23,3 +23,14 @@ resource "google_billing_budget" "monthly" {
     spend_basis       = "CURRENT_SPEND"
   }
 }
+
+resource "terraform_data" "guard" {
+  input = var.billing_account
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_project_id == null || var.billing_account == var.expected_project_id
+      error_message = "Refusing to run against a different GCP billing account (self-guarding, I1)."
+    }
+  }
+}

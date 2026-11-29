@@ -65,3 +65,14 @@ output "assignment_ids" {
     azurerm_management_group_policy_assignment.deny_public_blob[*].id,
   )
 }
+
+resource "terraform_data" "guard" {
+  input = var.subscription_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_subscription_id == null || var.subscription_id == var.expected_subscription_id
+      error_message = "Refusing to run against a different Azure subscription (self-guarding, I1)."
+    }
+  }
+}

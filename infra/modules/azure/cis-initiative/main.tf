@@ -29,3 +29,15 @@ resource "azurerm_subscription_policy_assignment" "cis" {
   subscription_id      = var.subscription_id
   enforce              = var.enforce
 }
+
+
+resource "terraform_data" "guard" {
+  input = var.subscription_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_subscription_id == null || var.subscription_id == var.expected_subscription_id
+      error_message = "Refusing to run against a different Azure subscription (self-guarding, I1)."
+    }
+  }
+}

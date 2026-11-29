@@ -1,6 +1,12 @@
 # Contract variable: every control takes org for naming + drift traceability (§8),
 # even when the provider API attaches elsewhere. Intentionally unused.
 # tflint-ignore: terraform_unused_declarations
+variable "expected_project_id" {
+  type        = string
+  default     = null
+  description = "Optional expected GCP project ID; the module refuses to apply against any other project (self-guarding, I1)."
+}
+
 variable "org" {
   type        = string
   description = "Organization short name. Informational: GCP org policies attach to org_id, and deny policies carry their own display_name."

@@ -255,6 +255,50 @@ case "$CLOUD/$NAME" in
       module "u" { source = "../../infra/modules/azure/cis-initiative"
         org = "acme" env = "dev" subscription_id = "" }'
     ;;
+  aws/alarms-baseline)
+    fixture_fail_expected "empty-destination" '
+      module "u" { source = "../../infra/modules/aws/alarms-baseline"
+        org = "acme" env = "dev" alarm_action_arns = [] }'
+    fixture_fail_expected "period-too-short" '
+      module "u" { source = "../../infra/modules/aws/alarms-baseline"
+        org = "acme" env = "dev" alarm_action_arns = ["arn:aws:sns:us-east-1:123456789012:alerts"]
+        period = 30 }'
+    fixture_fail_expected "bad-treatment" '
+      module "u" { source = "../../infra/modules/aws/alarms-baseline"
+        org = "acme" env = "dev" alarm_action_arns = ["arn:aws:sns:us-east-1:123456789012:alerts"]
+        treat_missing_data = "explode" }'
+    ;;
+  gcp/alert-policies)
+    fixture_fail_expected "empty-email" '
+      module "u" { source = "../../infra/modules/gcp/alert-policies"
+        org = "acme" env = "dev" project_id = "project" notification_email = "" }'
+    fixture_fail_expected "bad-comparison" '
+      module "u" { source = "../../infra/modules/gcp/alert-policies"
+        org = "acme" env = "dev" project_id = "project"
+        notification_email = "alerts@example.com" comparison = "GREATER" }'
+    ;;
+  azure/monitor-alerts)
+    fixture_fail_expected "empty-email" '
+      module "u" { source = "../../infra/modules/azure/monitor-alerts"
+        org = "acme" env = "dev" resource_group_name = "rg" target_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+        notification_email = "" }'
+    fixture_fail_expected "bad-operator" '
+      module "u" { source = "../../infra/modules/azure/monitor-alerts"
+        org = "acme" env = "dev" resource_group_name = "rg" target_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+        notification_email = "alerts@example.com" operator = "Always" }'
+    ;;
+  oci/monitor-alerts)
+    fixture_fail_expected "empty-query" '
+      module "u" { source = "../../infra/modules/oci/monitor-alerts"
+        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
+        metric_compartment_id = "ocid1.compartment.oc1..example"
+        destination_ocid = "ocid1.onstopic.oc1..example" query = "" }'
+    fixture_fail_expected "bad-severity" '
+      module "u" { source = "../../infra/modules/oci/monitor-alerts"
+        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
+        metric_compartment_id = "ocid1.compartment.oc1..example"
+        destination_ocid = "ocid1.onstopic.oc1..example" severity = "MAJOR" }'
+    ;;
 esac
 
 if [[ "$FAILURES" -gt 0 ]]; then

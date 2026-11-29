@@ -1,3 +1,5 @@
+data "aws_caller_identity" "current" {}
+
 # MFA enforcement (backlog E1 / build.mdc §3.1). The deny-without-MFA SCP is the org-level
 # enforcement; the account password policy hardens any remaining static credentials.
 
@@ -37,4 +39,14 @@ resource "aws_iam_account_password_policy" "strict" {
   allow_users_to_change_password = var.allow_users_to_change_password
   max_password_age               = var.max_password_age
   password_reuse_prevention      = var.password_reuse_prevention
+}
+resource "terraform_data" "guard" {
+  input = data.aws_caller_identity.current.account_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_account_id == null || data.aws_caller_identity.current.account_id == var.expected_account_id
+      error_message = "Refusing to run against a different AWS account (self-guarding, I1)."
+    }
+  }
 }

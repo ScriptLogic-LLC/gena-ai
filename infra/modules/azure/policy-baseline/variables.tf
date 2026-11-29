@@ -1,3 +1,9 @@
+variable "expected_subscription_id" {
+  type        = string
+  default     = null
+  description = "Optional expected Azure subscription ID; the module refuses to apply against any other subscription (self-guarding, I1)."
+}
+
 variable "org" {
   type        = string
   description = "Organization short name (naming prefix)."

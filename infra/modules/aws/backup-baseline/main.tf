@@ -1,3 +1,5 @@
+data "aws_caller_identity" "current" {}
+
 # Backup with vault lock (backlog G2 / build.mdc §3.1). A locked (WORM) backup vault plus
 # a daily backup plan; retention is immutable once the vault lock is applied.
 
@@ -22,6 +24,16 @@ resource "aws_backup_plan" "this" {
 
     lifecycle {
       delete_after = var.retention_days
+    }
+  }
+}
+resource "terraform_data" "guard" {
+  input = data.aws_caller_identity.current.account_id
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_account_id == null || data.aws_caller_identity.current.account_id == var.expected_account_id
+      error_message = "Refusing to run against a different AWS account (self-guarding, I1)."
     }
   }
 }
