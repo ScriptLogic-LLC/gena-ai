@@ -82,7 +82,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 ## Judge Details
 
 ### tflint (GATING)
-- **What it does**: Runs `tflint init` + `--module` against all 20 validated modules
+- **What it does**: Runs `tflint init` + `--module` against all 34 validated modules (the count `tests/run_all.sh` reports)
 - **Fails the pipeline** on any error
 - **Uses**: `.tflint.hcl` (preset = recommended + cloud rulesets)
 - **Why it matters**: Catches formatting, deprecation, and provider-misuse errors before they reach Checkov or the runner
@@ -92,7 +92,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 - **Scans**: `-d /tf/infra/modules` every module directory
 - **No `--soft-fail`**: unlisted findings block the merge
 - **8 intentional skips**: live in `.checkov.yml skip-check` with written reasons
-- **Why it matters**: The calibrated security gate; 48 passed / 0 failed as of BASELINED 2026-11-26
+- **Why it matters**: The calibrated security gate; 44 passed / 8 intentional skips (from `.checkov.yml` calibration header, BASELINED 2026-11-26)
 
 ### Trivy (ADVISORY)
 - **What it runs**: `aquasec/trivy-action` against `./infra/modules`
@@ -117,6 +117,29 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 - **Deploys**: **real** resources to a dev AWS account
 - **3 tests**: `TestSCPDenyBaseline`, `TestCloudTrailOrg`, `TestIdentityOIDC`
 - **Why it matters**: Validates actual cloud behavior; cannot run without valid AWS credentials limited to a dev account only
+
+## Current oversight reality (grounded from the filesystem, 2026-11-28)
+
+| Oversight | Result today |
+| --- | --- |
+| `run_all.sh` (our contract suite — LAST reviewer) | 34 modules / 41 leafs pass |
+| `tflint` (GATING, default ON) | loops `infra/modules/*/*` via `.tflint.hcl` in both CIs; skips disabled modules from the registry |
+| `Checkov` (GATING, default ON) | 44 passing / 8 intentional skips (`.checkov.yml` calibration header, BASELINED 2026-11-26); flags are *not* soft-fail |
+| `conftest` / `semgrep` / `trivy` / `trufflehog` / `infracost` | advisory or documented-skip; never gate the build |
+| Commit gate for any budget module | plan fails if `required_tags` are not all present (C3) |
+
+## What it takes to tighten things up (so claims don't drift from gibberish)
+
+1. **The tflint gate is already on** — the drift was in these docs, not the code. Keep the
+   "34 modules / 41 leafs" count in `run_all.sh` synced with `docs/README.md` §10 and this table.
+2. **Conftest/Semgrep promotion** — convert the tagging rule from a plan-JSON mirror
+   (conftest — advisory) into a build-ready `.rego` policy that fails the pipeline — the
+   module-level `precondition` is already the hard gate, so promotion cost is only doc + CI toggle.
+3. **Rematerialize this table from CI output** — make `run_all.sh` print the module/leaf counts
+   it just validated and paste those numbers here verbatim, instead of maintaining a prose count by hand.
+4. **Keep the FinOps tag forms honest per provider** — AWS native `tags`, OCI `freeform_tags`,
+   GCP/Azure evidence outputs. Any future provider tag claim should be validated against the
+   provider schema (as this one was) before it lands in docs.
 
 ## Enabling a Judge (one-liner)
 

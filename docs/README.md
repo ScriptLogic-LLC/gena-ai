@@ -53,7 +53,7 @@ A **control** is any cloud-native authorization/governance object codified in HC
 2. **Read-default, writes just-in-time** — standing read identity; a separate write identity is minted per approved plan and expires at run end.
 3. **The deterministic gate** — `terraform plan -out=tfplan.binary` → SHA-256 → `terraform apply tfplan.binary` (nothing added at run time).
 4. **Permission kernel (allowlist)** — a hook refuses anything outside the allowlist before it reaches a provider.
-5. **Test before review (four judges)** — impact (`plan`) · security (Checkov; `tflint`) · cost (`infracost`) · compliance (SOC 2 / CIS). The static judges are planned CI stages, not yet wired (see §8.3).
+5. **Test before review (four judges)** — impact (`plan`) · security (Checkov — GATING; `tflint`, same gating posture) · cost (`infracost` — documented-skip until a credentialed read-only estimate env exists) · compliance (SOC 2 / CIS).
 6. **Audit every step** — who asked, who approved, what ran, linked to the plan.
 7. **Harness, not just code** — memory · ontology · skills · prompts · tools.
 8. **BYOC data plane** — state, plan artifacts, lock tables, and KMS all live inside the governed boundary.
@@ -98,27 +98,28 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | OIDC read/elevated-write identity split | `modules/aws/identity-oidc` | ✅ validated |
 | IAM permissions-boundary ceiling | `modules/aws/permissions-boundary` | ✅ validated |
 | Org-trail audit logging | `modules/aws/cloudtrail-org` | ✅ validated |
-| Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated |
-| ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated |
-| Threat detection (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
+| Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
+| Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated (C3) |
+| ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated (C3) |
 | MFA enforcement (deny-without-MFA SCP + password policy) | `modules/aws/mfa-baseline` | ✅ validated |
+| Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
 | Immutable/WORM S3 storage (object lock) | `modules/aws/s3-object-lock` | ✅ validated |
 | Backup with vault lock (WORM vault + plan) | `modules/aws/backup-baseline` | ✅ validated |
 | RDS encryption + hardening | `modules/aws/rds-guardrails` | ✅ validated |
 | Stale access removal (Access Analyzer + user inventory) | `modules/aws/iam-access-review` | ✅ validated |
 | Cloud alarm baselines | `modules/aws/alarms-baseline` | ✅ validated |
 | Org Policy + IAM Deny | `modules/gcp/org-policy-baseline` | ✅ validated |
-| GCP billing budget | `modules/gcp/billing-budget` | ✅ validated |
+| GCP billing budget | `modules/gcp/billing-budget` | ✅ validated (C3) |
 | Keyless WIF identity (read/write split) | `modules/gcp/wif-identity` | ✅ validated |
 | GCP alert policies | `modules/gcp/alert-policies` | ✅ validated |
 | Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
-| Azure subscription budget | `modules/azure/cost-budget` | ✅ validated |
+| Azure subscription budget | `modules/azure/cost-budget` | ✅ validated (C3) |
 | Azure RBAC identity (Reader + federated) | `modules/azure/rbac-identity` | ✅ validated |
 | CIS/SOC 2 initiative + evidence export | `modules/azure/cis-initiative` | ✅ validated |
 | Azure Monitor alerts | `modules/azure/monitor-alerts` | ✅ validated |
 | Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
 | Keyless read/write identity split | `modules/oci/identity-dynamic-group` | ✅ validated |
-| Tenancy monthly budget | `modules/oci/budget` | ✅ validated |
+| Tenancy monthly budget | `modules/oci/budget` | ✅ validated (C3) |
 | Cloud Guard detective baseline | `modules/oci/cloud-guard-baseline` | ✅ validated |
 | OCI monitor alerts | `modules/oci/monitor-alerts` | ✅ validated |
 | Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
@@ -230,7 +231,7 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | --- | --- |
 | `terraform fmt --check` (all modules) | ✅ clean |
 | `terraform validate` (aws ×14, gcp ×4, azure ×5, oci ×5, alicloud, tencentcloud, bunny, cloudflare, github, kubernetes — all 34 modules) | ✅ all pass |
-| `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
+| `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 44 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
 | `terragrunt validate-inputs` (all leaves, 41/41) | ✅ all pass |
@@ -244,7 +245,7 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 ### Not yet exercised
 
 - No live `terraform apply` / `plan` against real clouds (requires credentials + a remote state backend).
-- Static-analysis and cost judges: **Checkov GATES both pipelines** (pinned `bridgecrew/checkov@sha256:68da…`, `--config-file`, no soft-fail; 8 intentional skips with written reasons in `.checkov.yml`). `tflint` + `infracost` remain planned — Infracost is documented-skipped until a credentialed-but-read-only estimate environment exists.
+- Static-analysis and cost judges: **Checkov GATES both pipelines** (pinned `bridgecrew/checkov@sha256:68da…`, `--config-file`, no soft-fail; 8 intentional skips with written reasons in `.checkov.yml`). `tflint` is also a gating judge in both CIs (same `TG_JUDGE_TFLINT` posture). Infracost remains documented-skipped until a credentialed-but-read-only estimate environment exists.
 
 ## 7. Provider pinning (all modules validated)
 
@@ -256,7 +257,7 @@ registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `Bu
 
 ## 8. Next steps
 
-1. ✅ Pin + validate the **Bunny provider source** — resolved to `BunnyWay/bunnynet` `~> 0.20` (the registry carries no `BunnyWay/*` under the old repo name) — and the **Alibaba / Tencent versions** (`aliyun/alicloud` `~> 1.0`, `tencentcloudstack/tencentcloud` `~> 1.0`). Lockfiles committed, `init`/`validate` clean; all 20 modules are now validated.
+1. ✅ Pin + validate the **Bunny provider source** — resolved to `BunnyWay/bunnynet` `~> 0.20` (the registry carries no `BunnyWay/*` under the old repo name) — and the **Alibaba / Tencent versions** (`aliyun/alicloud` `~> 1.0`, `tencentcloudstack/tencentcloud` `~> 1.0`). Lockfiles committed, `init`/`validate` clean; all 34 modules are now validated.
 2. ✅ Add `remote_state` backends for the **OCI**, **Cloudflare**, and **Bunny** leaves — OCI uses an S3-compatible Object Storage backend (`s3`), Cloudflare/Bunny use `gcs` (global edge, no region). Provision the buckets + per-cloud credentials before `plan`/`apply` (the backend config itself is scaffolded).
 3. ~~Wire the planned `plan`-stage judges~~ — ✅ Checkov gates both CIs (pinned image, `--config-file`, no soft-fail; 8 intentional skips + 1 code fix, `reports/` SARIF+console artifacts). Remaining: credentialed read-only estimate env for Infracost, then `.checkov.baseline` calibration is *replaced by* the in-file skip registry — new findings block merge unless added with a reason.
 4. `git init` and commit.
@@ -300,8 +301,10 @@ Remaining backlog beyond C3: F2/F3 (PagerDuty, Datadog), D2 (Wiz/Snyk packaging)
 ## 10. Test suite (`tests/` — bash module checks)
 
 A bash suite validates every module. It is the `opa test` stand-in until `terraform test`
-fixtures land (see §8.3). Each module has a `tests/module/<cloud>-<name>.sh` wrapper; the
-wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract.
+fixtures land (see §8). Each module has a `tests/module/<cloud>-<name>.sh` wrapper; the
+wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract —
+including adversarial `fixture_fail_expected` cases that must fail planning (e.g.
+`missing-cost-tags` for FinOps budgets).
 
 ### Test Structure
 - **34 modules tested** — every module is now version-pinned ("validated"); the former
@@ -324,6 +327,7 @@ wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contra
 6. Requires every variable to have a `type` (+ `description`); env vars carry `validation {}`.
 7. Requires `precondition`/`lifecycle` guards.
 8. Requires the README to cite the spec + compliance mapping.
+9. Runs adversarial fixtures (`fixture_fail_expected`) that are expected to fail `plan`.
 
 ### Running the Suite
 ```bash
@@ -333,9 +337,9 @@ cd tests && bash run_all.sh
 
 ### Example output (trimmed)
 
-```
+```text
 === Controls-as-Code Test Suite ===
-Testing 20 modules
+Testing 34 modules
 
 --- Testing module: identity-oidc ---
    PASS: init
@@ -346,6 +350,7 @@ Testing 20 modules
    PASS: 3 resource blocks
    ---
 …(remaining modules)…
+   PASS: adversarial fixture rejected: missing-cost-tags
 
 === Results ===
 Passed: N
@@ -380,15 +385,15 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | identity-oidc | ✅ | ✅ | ✅ | read/write ARNs, OIDC ARN | org/env/github/repo, opt-in elevated, boundary, session | roles + attachments |
 | permissions-boundary | ✅ | ✅ | ✅ | boundary ARN/name/id | org/env, boundary_actions, tags | boundary policy + preconditions |
 | cloudtrail-org | ✅ | ✅ | ✅ | trail/bucket/KMS outputs | org/env, trail/retention vars, tags | trail + KMS + bucket stack |
-| finops-budget | ✅ | ✅ | ✅ | budget ID/name, anomaly ARN | org/env, limits, SNS/emails | budget + CE monitor/subscription |
-| resource-scheduler | ✅ | ✅ | ✅ | — | org/env, ASG names, cron windows | up/down scale schedules |
+| finops-budget | ✅ | ✅ | ✅ | budget ID/name, anomaly ARN, `cost_allocation_tags` | org/env, limits, SNS/emails, `required_tags` + `mandatory_tags` | budget + CE monitor/subscription + validated ownership tagging |
+| resource-scheduler | ✅ | ✅ | ✅ | — | org/env, ASG names, cron windows, `required_tags` + `mandatory_tags` | up/down scale schedules |
 | scp-deny-baseline | ✅ | ✅ | ✅ | policy ID/ARN/document/targets | org/env, deny_actions, target_ids | SCP + attachments |
 | s3-public-access | ✅ | ✅ | ✅ | block ID, config-rule ARN | org/env, tags | account block + Config rule |
-| billing-budget | ✅ | ✅ | ✅ | budget ID/display name | org/env, billing account, limits | billing budget |
-| cost-budget | ✅ | ✅ | ✅ | budget ID/name | org/env, subscription, dates/emails | consumption budget |
+| billing-budget | ✅ | ✅ | ✅ | budget ID/display name, `cost_allocation_labels` | org/env, billing account, limits, `required_tags` + `mandatory_labels` | billing budget (labels on the evidence model — `google_billing_budget` takes no resource labels) |
+| cost-budget | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` | org/env, subscription, dates/emails, `required_tags` + `mandatory_tags` | consumption budget |
 | identity-baseline | ✅ | ✅ | ✅ | policy output | org/env, compartment/policy vars | compartment + identity policy |
 | identity-dynamic-group | ✅ | ✅ | ✅ | read/write group+policy OCIDs | org/env, matching rules, opt-in elevated, scoped write | dynamic groups + least-privilege policies |
-| budget | ✅ | ✅ | ✅ | budget ID/name | org/env, limit, alert %, emails | budget + forecast/actual alerts |
+| budget (OCI) | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` | org/env, limit, alert %, emails, `required_tags` + `freeform_tags` | budget + forecast/actual alerts |
 | cloud-guard-baseline | ✅ | ✅ | ✅ | config + target OCIDs | org/env, reporting region, recipes | Cloud Guard config + target |
 | access-baseline | ✅ | ✅ | ✅ | policy outputs | org/env, zone/rule vars | access policy + ruleset |
 | repo-guardrails | ✅ | ✅ | ✅ | repo + branch-protection outputs | `repositories`, branch/reviews, scanning flags | repo settings + `branch_protection_v3` |

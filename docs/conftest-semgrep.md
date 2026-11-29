@@ -42,6 +42,9 @@ conftest test --policy infra/.conftest/policies --all-namespaces <tfplan.json>
 - **Deny**: S3 bucket with public ACL (`public-read`, `public-read-write`)
 - **Deny**: IAM policy with wildcard action `*`
 - **Warn**: Resource missing mandatory tag (`owner`, `cost-center`, `data-classification`, `compliance`)
+- **Warn**: FinOps budget using `required_tags` that fails to require all four root
+  mandatory tags (the C3 tagging contract; the module-level `precondition` is the hard
+  gate, this policy is the plan-JSON mirror)
 - **Warn**: KMS key without rotation enabled
 - **Pass**: Deny baseline SCP present
 - **Pass**: Read-only (triagero) role present
