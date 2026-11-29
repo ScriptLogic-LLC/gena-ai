@@ -44,29 +44,17 @@ default:
         echo "## Lint judge: tflint (GATING)"
         curl -sSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash -s -- -b /usr/local/bin v0.66.0
         tflint --init --config-file .tflint.hcl
-        tflint --config-file .tflint.hcl --module infra/modules/aws/scp-deny-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/aws/identity-oidc
-        tflint --config-file .tflint.hcl --module infra/modules/aws/permissions-boundary
-        tflint --config-file .tflint.hcl --module infra/modules/aws/cloudtrail-org
-        tflint --config-file .tflint.hcl --module infra/modules/aws/finops-budget
-        tflint --config-file .tflint.hcl --module infra/modules/aws/resource-scheduler
-        tflint --config-file .tflint.hcl --module infra/modules/aws/s3-public-access
-        tflint --config-file .tflint.hcl --module infra/modules/gcp/org-policy-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/gcp/billing-budget
-        tflint --config-file .tflint.hcl --module infra/modules/gcp/wif-identity
-        tflint --config-file .tflint.hcl --module infra/modules/azure/policy-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/azure/cost-budget
-        tflint --config-file .tflint.hcl --module infra/modules/azure/rbac-identity
-        tflint --config-file .tflint.hcl --module infra/modules/oci/identity-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/oci/identity-dynamic-group
-        tflint --config-file .tflint.hcl --module infra/modules/oci/budget
-        tflint --config-file .tflint.hcl --module infra/modules/oci/cloud-guard-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/alicloud/ram-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/tencentcloud/cam-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/bunny/pullzone-controls
-        tflint --config-file .tflint.hcl --module infra/modules/cloudflare/access-baseline
-        tflint --config-file .tflint.hcl --module infra/modules/github/repo-guardrails
-        tflint --config-file .tflint.hcl --module infra/modules/kubernetes/rbac-guardrails
+        # Derive the module list from the filesystem and skip any module disabled via
+        # `gena modules disable` (the infra/.gena-state.json registry).
+        disabled="$(jq -r '.disabled_modules[]?' infra/.gena-state.json 2>/dev/null | tr '\n' ' ')"
+        for mod in infra/modules/*/*; do
+          [ -d "$mod" ] || continue
+          key="${mod#infra/modules/}"
+          case " ${disabled} " in
+            *" ${key} "*) echo "gena: skipping disabled module ${key}" ;;
+            *) tflint --config-file .tflint.hcl --module "$mod" ;;
+          esac
+        done
         echo "tflint passed (lint judge clean)."
       else
         echo "## Lint judge: tflint (SKIPPED — TG_JUDGE_TFLINT=false)"

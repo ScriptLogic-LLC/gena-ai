@@ -85,29 +85,17 @@ jobs:
         run: |
           curl -sSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash -s -- -b /usr/local/bin v0.66.0
           tflint --init --config-file ../.tflint.hcl
-          tflint --config-file ../.tflint.hcl --module modules/aws/scp-deny-baseline
-          tflint --config-file ../.tflint.hcl --module modules/aws/identity-oidc
-          tflint --config-file ../.tflint.hcl --module modules/aws/permissions-boundary
-          tflint --config-file ../.tflint.hcl --module modules/aws/cloudtrail-org
-          tflint --config-file ../.tflint.hcl --module modules/aws/finops-budget
-          tflint --config-file ../.tflint.hcl --module modules/aws/resource-scheduler
-          tflint --config-file ../.tflint.hcl --module modules/aws/s3-public-access
-          tflint --config-file ../.tflint.hcl --module modules/gcp/org-policy-baseline
-          tflint --config-file ../.tflint.hcl --module modules/gcp/billing-budget
-          tflint --config-file ../.tflint.hcl --module modules/gcp/wif-identity
-          tflint --config-file ../.tflint.hcl --module modules/azure/policy-baseline
-          tflint --config-file ../.tflint.hcl --module modules/azure/cost-budget
-          tflint --config-file ../.tflint.hcl --module modules/azure/rbac-identity
-          tflint --config-file ../.tflint.hcl --module modules/oci/identity-baseline
-          tflint --config-file ../.tflint.hcl --module modules/oci/identity-dynamic-group
-          tflint --config-file ../.tflint.hcl --module modules/oci/budget
-          tflint --config-file ../.tflint.hcl --module modules/oci/cloud-guard-baseline
-          tflint --config-file ../.tflint.hcl --module modules/alicloud/ram-baseline
-          tflint --config-file ../.tflint.hcl --module modules/tencentcloud/cam-baseline
-          tflint --config-file ../.tflint.hcl --module modules/bunny/pullzone-controls
-          tflint --config-file ../.tflint.hcl --module modules/cloudflare/access-baseline
-          tflint --config-file ../.tflint.hcl --module modules/github/repo-guardrails
-          tflint --config-file ../.tflint.hcl --module modules/kubernetes/rbac-guardrails
+          # Derive the module list from the filesystem and skip any module disabled via
+          # `gena modules disable` (the infra/.gena-state.json registry).
+          disabled="$(jq -r '.disabled_modules[]?' .gena-state.json 2>/dev/null | tr '\n' ' ')"
+          for mod in modules/*/*; do
+            [ -d "$mod" ] || continue
+            key="${mod#modules/}"
+            case " ${disabled} " in
+              *" ${key} "*) echo "gena: skipping disabled module ${key}" ;;
+              *) tflint --config-file ../.tflint.hcl --module "$mod" ;;
+            esac
+          done
           echo "tflint passed (lint judge clean)." >> "$GITHUB_STEP_SUMMARY"
 
       # --- Security judge: Checkov (GATING — default ON) ---
