@@ -15,6 +15,7 @@ default:
     - curl -sSL -o /usr/local/bin/terragrunt "https://github.com/gruntwork-io/terragrunt/releases/download/v0.75.10/terragrunt_linux_amd64"
     - chmod +x /usr/local/bin/terragrunt && terragrunt --version
     - bash .cline/hooks/PreToolUse.sh plan
+    - bash tests/hooks/pre_tool_use_test.sh
 
 .ci-rules-no-approval:
   rules:

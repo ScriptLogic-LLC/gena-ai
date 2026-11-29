@@ -69,6 +69,9 @@ jobs:
       - name: Permission kernel (plan-only allowlist)
         run: bash .cline/hooks/PreToolUse.sh plan
 
+      - name: Permission kernel regression tests
+        run: bash tests/hooks/pre_tool_use_test.sh
+
       # ---- 2. Core validation (always runs) ----
       - name: Validate + fmt all controls
         working-directory: infra

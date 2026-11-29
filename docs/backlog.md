@@ -127,8 +127,8 @@ These are the most concrete, because the docs publish the exact parameters.
 | # | Control | Where it fits |
 | --- | --- | --- |
 | I1 | **Self-guarding modules** — ✅ partially implemented: AWS/GCP/Azure provider modules accept optional `expected_account_id` / `expected_project_id` / `expected_subscription_id` and refuse to plan/apply elsewhere via lifecycle preconditions | `version = "git::…?ref=vX.Y.Z"` pinning + lifecycle preconditions |
-| I2 | **Two-hat module interface convention** — every identity module exposes `read_role` + optional `elevated_role` + `enable_elevated = false` default | codify in `root.hcl` + a `module-interface` rule |
-| I3 | **Command allowlist kernel** — formalize `PreToolUse`/`PostToolUse` into a `describe-*`/`list-*` read allowlist with write-gated escalation | ✅ partially done — `PreToolUse.sh` blocks destructive verbs + gates `apply` on saved-plan + `CONTROL_ALLOW_APPLY=1`; the `describe-*` allowlist shape remains open |
+| I2 | **Two-hat module interface convention** — ✅ codified: `root.hcl` exposes `identity_contract`; four identity modules follow `enable_elevated* = false` + read/write outputs; contract suite enforces the convention | codify in `root.hcl` + `run_module.sh` gate |
+| I3 | **Command allowlist kernel** — ✅ implemented: `PreToolUse.sh` now formally allows `describe-*`/`list-*`/`get-*`, Terraform/Terragrunt plan/validate/read commands, Git read commands, and hook self-check; write-gated escalation still requires saved plan + `CONTROL_ALLOW_APPLY=1` | covered by `tests/hooks/pre_tool_use_test.sh` and CI |
 
 ---
 

@@ -301,6 +301,32 @@ case "$CLOUD/$NAME" in
     ;;
 esac
 
+# 10. Identity modules follow the two-hat interface convention (backlog I2):
+# one standing read hat, one opt-in elevated hat, and outputs for both.
+case "$CLOUD/$NAME" in
+  aws/identity-oidc|gcp/wif-identity|azure/rbac-identity|oci/identity-dynamic-group)
+    case "$CLOUD/$NAME" in
+      aws/identity-oidc)
+        flag='enable_elevated_role'; read_out='read_role_arn'; write_out='write_role_arn' ;;
+      gcp/wif-identity)
+        flag='enable_elevated_service_account'; read_out='read_service_account_email'; write_out='write_service_account_email' ;;
+      azure/rbac-identity)
+        flag='enable_elevated'; read_out='read_service_principal_object_id'; write_out='write_service_principal_object_id' ;;
+      oci/identity-dynamic-group)
+        flag='enable_elevated_group'; read_out='read_group_id'; write_out='write_group_id' ;;
+    esac
+    if grep -q "variable \"$flag\"" variables.tf \
+      && grep -q 'default     = false' variables.tf \
+      && grep -q "output \"$read_out\"" outputs.tf \
+      && grep -q "output \"$write_out\"" outputs.tf; then
+      pass "two-hat identity convention (read hat + opt-in elevated hat)"
+    else
+      fail "two-hat identity convention missing (flag=$flag read=$read_out write=$write_out)"
+      FAILURES=$((FAILURES + 1))
+    fi
+    ;;
+esac
+
 if [[ "$FAILURES" -gt 0 ]]; then
   printf -- '--- %s/%s: %d check(s) FAILED ---\n' "$CLOUD" "$NAME" "$FAILURES" >&2
   exit 1

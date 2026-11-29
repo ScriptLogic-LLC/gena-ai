@@ -199,6 +199,7 @@ infra/
 - **Ephemeral write identity** minted just-in-time, scoped to the approved plan's resources, and expired at run end — short-lived OIDC: AWS STS `AssumeRoleWithWebIdentity`, GCP Workload Identity Federation, Azure federated credentials, OCI dynamic groups, Alibaba/Tencent OIDC/RAM-STS roles.
 - **Zero static credentials** in repo, CI, or state. Secrets go to a vault / provider's secrets manager and are referenced, never committed.
 - Environment/tier prefix for identities: `triage-readonly` (plan) vs `production-infra` (bounded apply), mirroring the two-stage approval model.
+- **Two-hat module interface convention (backlog I2):** every identity module exposes a standing read hat (AWS `read_role`, GCP read service account, Azure read service principal, OCI read dynamic group), an optional JIT elevated hat gated by `enable_elevated* = false` by default, and outputs both hats. Shared names come from `root.hcl`'s `identity_contract` (`<org>-<env>-triagero` vs `<org>-<env>-apply`) and `TG_MAX_SESSION_DURATION` defaults to 3600 seconds.
 
 ## 6. Control enforcement pipeline (plan → review → locked apply)
 

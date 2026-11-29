@@ -32,6 +32,15 @@ locals {
     compliance          = local.compliance
   }
 
+  # Two-hat identity convention (build.mdc §5.1 / backlog I2). Every identity
+  # module exposes one standing read hat and one opt-in JIT write hat.
+  identity_contract = {
+    read_identity_name      = "${local.org}-${get_env("TG_ENV", "dev")}-triagero"
+    elevated_identity_name  = "${local.org}-${get_env("TG_ENV", "dev")}-apply"
+    enable_elevated_flag    = "enable_elevated"
+    max_session_duration    = tonumber(get_env("TG_MAX_SESSION_DURATION", "3600"))
+  }
+
   # ==========================================================================
   # PER-CLOUD VARIABLES — the single, user-editable place for cloud access.
   # Every value reads an environment variable (override) or a documented default
