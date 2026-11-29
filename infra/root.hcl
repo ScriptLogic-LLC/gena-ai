@@ -106,6 +106,11 @@ locals {
       region         = get_env("TG_BUNNY_REGION", "") # global CDN — no region
       storage_region = get_env("TG_BUNNY_STORAGE_REGION", "")
     }
+    # Kubernetes surface (backlog A5): read-only RBAC guardrails. Cluster connection
+    # comes from the kubeconfig (KUBECONFIG / KUBE_* env vars), not from this map.
+    kubernetes = {
+      namespace = get_env("TG_KUBE_NAMESPACE", "default")
+    }
     # SCM/CI surface (a governed target, not a cloud) — build.mdc §7 repository
     # safeguards. No cloud identity; the github provider reads GITHUB_TOKEN.
     github = {

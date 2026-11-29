@@ -53,8 +53,10 @@ default:
         tflint --config-file .tflint.hcl --module infra/modules/aws/s3-public-access
         tflint --config-file .tflint.hcl --module infra/modules/gcp/org-policy-baseline
         tflint --config-file .tflint.hcl --module infra/modules/gcp/billing-budget
+        tflint --config-file .tflint.hcl --module infra/modules/gcp/wif-identity
         tflint --config-file .tflint.hcl --module infra/modules/azure/policy-baseline
         tflint --config-file .tflint.hcl --module infra/modules/azure/cost-budget
+        tflint --config-file .tflint.hcl --module infra/modules/azure/rbac-identity
         tflint --config-file .tflint.hcl --module infra/modules/oci/identity-baseline
         tflint --config-file .tflint.hcl --module infra/modules/oci/identity-dynamic-group
         tflint --config-file .tflint.hcl --module infra/modules/oci/budget
@@ -64,6 +66,7 @@ default:
         tflint --config-file .tflint.hcl --module infra/modules/bunny/pullzone-controls
         tflint --config-file .tflint.hcl --module infra/modules/cloudflare/access-baseline
         tflint --config-file .tflint.hcl --module infra/modules/github/repo-guardrails
+        tflint --config-file .tflint.hcl --module infra/modules/kubernetes/rbac-guardrails
         echo "tflint passed (lint judge clean)."
       else
         echo "## Lint judge: tflint (SKIPPED — TG_JUDGE_TFLINT=false)"

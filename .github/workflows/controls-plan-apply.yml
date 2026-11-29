@@ -94,8 +94,10 @@ jobs:
           tflint --config-file ../.tflint.hcl --module modules/aws/s3-public-access
           tflint --config-file ../.tflint.hcl --module modules/gcp/org-policy-baseline
           tflint --config-file ../.tflint.hcl --module modules/gcp/billing-budget
+          tflint --config-file ../.tflint.hcl --module modules/gcp/wif-identity
           tflint --config-file ../.tflint.hcl --module modules/azure/policy-baseline
           tflint --config-file ../.tflint.hcl --module modules/azure/cost-budget
+          tflint --config-file ../.tflint.hcl --module modules/azure/rbac-identity
           tflint --config-file ../.tflint.hcl --module modules/oci/identity-baseline
           tflint --config-file ../.tflint.hcl --module modules/oci/identity-dynamic-group
           tflint --config-file ../.tflint.hcl --module modules/oci/budget
@@ -105,6 +107,7 @@ jobs:
           tflint --config-file ../.tflint.hcl --module modules/bunny/pullzone-controls
           tflint --config-file ../.tflint.hcl --module modules/cloudflare/access-baseline
           tflint --config-file ../.tflint.hcl --module modules/github/repo-guardrails
+          tflint --config-file ../.tflint.hcl --module modules/kubernetes/rbac-guardrails
           echo "tflint passed (lint judge clean)." >> "$GITHUB_STEP_SUMMARY"
 
       # --- Security judge: Checkov (GATING — default ON) ---

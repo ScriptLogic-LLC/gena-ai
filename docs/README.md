@@ -21,6 +21,7 @@ The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) ar
 | 9 | Tencent Cloud | `tencentcloudstack/tencentcloud` | CAM + Organization |
 | 10 | Cloudflare | `cloudflare/cloudflare` | Zero Trust / edge |
 | 11 | Bunny.net | `BunnyWay/bunnynet` | edge rules |
+| 12 | Kubernetes (workload surface) | `hashicorp/kubernetes` | RBAC guardrails |
 | — | GitHub (SCM surface, not a cloud) | `integrations/github` | repo guardrails — validated |
 
 The controlling specification lives in [`.cline/rules/build.mdc`](../.cline/rules/build.mdc); the runnable implementation lives under [`infra/`](../infra).
@@ -101,23 +102,26 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated |
 | Org Policy + IAM Deny | `modules/gcp/org-policy-baseline` | ✅ validated |
 | GCP billing budget | `modules/gcp/billing-budget` | ✅ validated |
+| Keyless WIF identity (read/write split) | `modules/gcp/wif-identity` | ✅ validated |
 | Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
 | Azure subscription budget | `modules/azure/cost-budget` | ✅ validated |
+| Azure RBAC identity (Reader + federated) | `modules/azure/rbac-identity` | ✅ validated |
 | Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
 | Keyless read/write identity split | `modules/oci/identity-dynamic-group` | ✅ validated |
 | Tenancy monthly budget | `modules/oci/budget` | ✅ validated |
 | Cloud Guard detective baseline | `modules/oci/cloud-guard-baseline` | ✅ validated |
 | Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
 | Branch protection + secret scanning | `modules/github/repo-guardrails` | ✅ validated |
+| Kubernetes RBAC guardrails | `modules/kubernetes/rbac-guardrails` | ✅ validated |
 | RAM deny baseline | `modules/alicloud/ram-baseline` | ✅ validated |
 | CAM deny baseline | `modules/tencentcloud/cam-baseline` | ✅ validated |
 | Pull-zone controls | `modules/bunny/pullzone-controls` | ✅ validated |
 
-### Environments — leaf configs (27)
+### Environments — leaf configs (30)
 
 `infra/envs/<env>/<cloud>/<control>/terragrunt.hcl` — one per (environment, cloud, control):
 
-- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler), `gcp` (org-policy-baseline, billing-budget), `azure` (policy-baseline, cost-budget), `oci` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline), `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
+- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler), `gcp` (org-policy-baseline, billing-budget, wif-identity), `azure` (policy-baseline, cost-budget, rbac-identity), `oci` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline), `kubernetes` (rbac-guardrails), `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
 - **prod**: `aws` (cloudtrail-org), `aws-gov`, `azure-gov`, `oci-gov` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline)
 - **accounts**: `aws/111122223333` (identity bootstrap example)
 
@@ -214,12 +218,12 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | Check | Result |
 | --- | --- |
 | `terraform fmt --check` (all modules) | ✅ clean |
-| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci ×4, alicloud, tencentcloud, bunny, cloudflare, github — all 20 modules) | ✅ all pass |
+| `terraform validate` (aws ×7, gcp ×3, azure ×3, oci ×4, alicloud, tencentcloud, bunny, cloudflare, github, kubernetes — all 23 modules) | ✅ all pass |
 | `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
-| `terragrunt validate-inputs` (all leaves, 27/27) | ✅ all pass |
-| `tests/` (contract suite, §10) | ✅ 20/20 modules pass |
+| `terragrunt validate-inputs` (all leaves, 30/30) | ✅ all pass |
+| `tests/` (contract suite, §10) | ✅ 23/23 modules pass |
 | Permission-kernel & audit hook behavior | ✅ tested (destroy / planless-apply blocked; saved-plan apply allowed) |
 
 Two provider-schema details were learned the hard way and are now pinned in the build:
@@ -233,7 +237,7 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 
 ## 7. Provider pinning (all modules validated)
 
-All 20 modules pin a provider `source` + `version` and ship a committed `.terraform.lock.hcl`
+All 23 modules pin a provider `source` + `version` and ship a committed `.terraform.lock.hcl`
 (build.mdc §7.3). The former reference-only trio was promoted this pass: `alicloud/ram-baseline`
 (`aliyun/alicloud` `~> 1.0` → 1.294.0), `tencentcloud/cam-baseline` (`tencentcloudstack/tencentcloud`
 `~> 1.0` → 1.83.46), and `bunny/pullzone-controls` (`BunnyWay/bunnynet` `~> 0.20` → 0.20.3 — the
@@ -275,7 +279,7 @@ fixtures land (see §8.3). Each module has a `tests/module/<cloud>-<name>.sh` wr
 wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract.
 
 ### Test Structure
-- **20 modules tested** — every module is now version-pinned ("validated"); the former
+- **23 modules tested** — every module is now version-pinned ("validated"); the former
   reference-only trio (`alicloud/ram-baseline`, `tencentcloud/cam-baseline`,
   `bunny/pullzone-controls`) was promoted this pass.
 - **~12 PASS/FAIL gates per module** (canonical files · `terraform fmt` · `init`+`validate` or
@@ -341,7 +345,7 @@ To add an extra check, extend `tests/lib/run_module.sh`.
 
 ### What is covered (and what is not)
 
-Current validated-module inventory: 20 modules, all version-pinned and validated.
+Current validated-module inventory: 23 modules, all version-pinned and validated.
 Advisory judges run at plan stage on both CIs (Checkov executes if present —
 soft-fail only; Infracost documents its skip until a credentialed read-only
 estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
@@ -366,3 +370,6 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | ram-baseline | ✅ | ✅ | ✅ | policy ID | org/env | RAM deny policy |
 | cam-baseline | ✅ | ✅ | ✅ | policy ID | org/env | CAM deny policy |
 | pullzone-controls | ✅ | ✅ | ✅ | pull zone ID | org/env, origin_url | pull zone + origin + routing |
+| wif-identity | ✅ | ✅ | ✅ | pool + SA emails | org/env, project, github org/repo, roles | WIF pool/provider + SA + IAM |
+| rbac-identity | ✅ | ✅ | ✅ | app/SP object IDs | org/env, subscription, github org/repo, roles | app + SP + fed cred + role assignments |
+| rbac-guardrails | ✅ | ✅ | ✅ | SA/ClusterRole/NetPol names | org/env, namespace | ClusterRole/binding + SA + deny-all NetPol |
