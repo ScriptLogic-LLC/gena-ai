@@ -77,7 +77,7 @@ variable "write_policy_arns" {
 variable "enable_elevated_role" {
   type        = bool
   default     = false
-  description = "Create the JIT elevated write (apply) role. Off by default: the boundary is read-only until a human opts in (dave.io 'Enable agentic JIT')."
+  description = "Create the JIT elevated write (apply) role. Off by default: the boundary is read-only until a human opts in ( 'Enable agentic JIT')."
 }
 
 variable "permissions_boundary_arn" {

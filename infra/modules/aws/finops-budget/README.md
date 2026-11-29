@@ -1,9 +1,9 @@
 # aws/finops-budget
 
-FinOps guardrails (build.mdc §3.1 / dave.io cloud-cost). A hard monthly cost budget with
-forecast + actual alerts plus Cost Explorer anomaly detection. dave.io closes the finding
-only "when the saving shows up on the next bill" — this budget is the tripwire that makes
-that visible.
+FinOps guardrails (build.mdc §3.1 / cloud-cost compliance). A hard monthly cost budget
+with forecast + actual alerts plus Cost Explorer anomaly detection. A finding is
+considered closed only when the saving shows up on the next bill — this budget is the
+tripwire that makes that visible.
 
 Follow-up (documented, not yet wired): `aws_budgets_budget_action` to auto-apply an SCP on breach (needs an execution role).
 

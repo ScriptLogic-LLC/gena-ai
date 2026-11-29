@@ -1,5 +1,5 @@
 # Repository supply-chain guardrails (build.mdc §7 / SOC 2 CC8.1 branch protection +
-# secret scanning). dave.io: "editing a workflow is not the same as reading a build" —
+# secret scanning). : "editing a workflow is not the same as reading a build" —
 # enforces branch protection, required reviews, and secret scanning on every repo.
 # Env-scoped evidence naming; the guardrail content itself is intentionally
 # environment-invariant (branch protection must not weaken in dev).

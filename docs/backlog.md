@@ -1,12 +1,20 @@
-# Control Backlog — [dave.io](https://dave.io) research
+# Control Backlog — cloud control research
 
 A prioritized list of **additional controls** to add to the multi-cloud Controls-as-Code
-engine, each traced to its [dave.io](https://dave.io) source and mapped to a Terraform/Terragrunt module that
+engine, each traced to its research source and mapped to a Terraform/Terragrunt module that
 fits the existing `infra/` layout (root `root.hcl`, `modules/<cloud>/<name>`, leaves under
 `envs/{dev,prod}`). Sources for each item are cited in the tables below.
 
 > Ground rule reminder (`.cline/rules/build.mdc`): *if a control cannot be expressed as a
 > declarative HCL resource with a reviewed plan, it is not a control.*
+
+### Inspiration
+
+> This backlog used [dave.io](https://dave.io) and its published
+> [documentation](https://docs.dave.io) as a research source for control patterns and
+> integration concepts. Implementation remains original to this repository and is based
+> on the public, independently verifiable AWS/GCP/Azure/Kubernetes documentation and
+> Terraform interfaces cited below.
 
 ---
 
@@ -15,11 +23,11 @@ fits the existing `infra/` layout (root `root.hcl`, `modules/<cloud>/<name>`, le
 | Surface | Findings |
 | --- | --- |
 | **Website** | Product pages (`/how-it-works`, `/harness`, `/security`, `/byoc`, `/dave-mcp`, `/build-vs-buy`); 8 use-case pages (`cloud-cost`, `soc2-control-closure`, `drift-detection`, `security`, `shift-left`, `cloud-migration`, `sre-and-incidents`, `project-management`); `/integrations` (55 integrations); `/blog` |
-| **Support docs** (`docs.[dave.io](https://dave.io)`) | Full index at [`llms.txt`](https://docs.[dave.io](https://dave.io)/llms.txt) + per-integration `.md` pages. The **AWS/Azure/GCP/Kubernetes pages publish the exact roles, policies, and Terraform module variables** Dave uses. |
+| **Support docs** (`docs.dave.io`) | Full index at [`llms.txt`](https://docs.dave.io/llms.txt) + per-integration `.md` pages. The **AWS/Azure/GCP/Kubernetes pages publish the exact roles, policies, and Terraform module variables** [dave.io](https://dave.io) uses. |
 | **Git repos** | GitHub org is **`daveio`** (docs config `gitSource { owner: "daveio", repo: "app" }`), but it has **0 public repos** — `app` is `isPrivate: true`. Artifacts ship as a private Helm chart (`ghcr.io/daveio/charts/agent`) and a release-bucket Terraform module (`dave-byoc-prod-templates.s3.amazonaws.com`), not source. |
-| **White papers** | The `/blog` "practical guide" series (e.g. [*How a DevOps AI Agent Fits Into an Existing CI/CD Pipeline*](https://www.[dave.io](https://dave.io)/blog/devops-ai-agent)) plus the SOC 2 / ISO 27001 / GDPR / HIPAA trust center. |
+| **White papers** | The `/blog` "practical guide" series (e.g. [*How a DevOps AI Agent Fits Into an Existing CI/CD Pipeline*](https://www.dave.io/blog/devops-ai-agent)) plus the SOC 2 / ISO 27001 / GDPR / HIPAA trust center. |
 
-**Key invariant.** Every [dave.io](https://dave.io) capability reduces to the same 5-step control shape:
+**Key invariant.** Every researched capability reduces to the same 5-step control shape:
 
 1. **Read-only by default** (standing read identity, no secrets, `Viewer`/`Reader`/`ViewOnlyAccess`).
 2. **Deterministic plan** (`terraform plan -out=tfplan.binary`).
@@ -34,9 +42,9 @@ adds the *domain-specific* controls.
 
 ## 2. What already survives mapping (incremental only)
 
-| Existing module | [dave.io](https://dave.io) analogue |
+| Existing module | Researched analogue |
 | --- | --- |
-| `aws/s3-public-access` | The exact fix Dave shows for "S3 bucket `exports-prod` is public" (`aws_s3_bucket_public_access_block`). |
+| `aws/s3-public-access` | The documented fix for "S3 bucket `exports-prod` is public" (`aws_s3_bucket_public_access_block`). |
 | `aws/scp-deny-baseline`, `gcp/org-policy-baseline`, `azure/policy-baseline` | Deny-by-default ceilings. |
 | `aws/identity-oidc` | The AWS "two hats" pattern (assumed role, no keys, external ID). |
 
@@ -52,18 +60,18 @@ adds the *domain-specific* controls.
 
 These are the most concrete, because the docs publish the exact parameters.
 
-| # | Control | [dave.io](https://dave.io) source | Terraform module to build | Key resources |
+| # | Control | Researched source | Terraform module to build | Key resources |
 | --- | --- | --- | --- | --- |
-| A1 | **Permissions boundary ceiling** | [AWS doc](https://docs.[dave.io](https://dave.io)/integrations/aws.md) — `permissions_boundary_arn` = "the most Dave can ever do"; must allow `iam:SimulatePrincipalPolicy` | `modules/aws/permissions-boundary` | `aws_iam_policy`, `aws_iam_role` with `permissions_boundary`, role sim self-check |
+| A1 | **Permissions boundary ceiling** | [AWS doc](https://docs.dave.io/integrations/aws.md) — `permissions_boundary_arn` sets the maximum permissions boundary; must allow `iam:SimulatePrincipalPolicy` | `modules/aws/permissions-boundary` | `aws_iam_policy`, `aws_iam_role` with `permissions_boundary`, role sim self-check |
 | A2 | **Elevated write role, off by default** | AWS doc — `enable_elevated_role` creates a separate write role *only when enabled*; default is read-only | extend `aws/identity-oidc` | read role + optional `elevated_role`, `max_session_duration` |
-| A3 | **GCP keyless WIF identity** | [GCP doc](https://docs.[dave.io](https://dave.io)/integrations/gcp.md) — WIF pool `dave-pool` + provider `dave-aws` + SA `dave-agent`, `roles/viewer`, attribute condition `attribute.aws_role=='<federation ARN>'` | `modules/gcp/wif-identity` | `google_iam_workload_identity_pool(_provider)`, `google_service_account`, `google_iam_*_binding` |
-| A4 | **Azure RBAC identity** | [Azure doc](https://docs.[dave.io](https://dave.io)/integrations/azure.md) — App Registration + **Reader** + **Monitoring Reader** + Graph `Directory.Read.All` (read-only) | `modules/azure/rbac-identity` | `azuread_application`, `azuread_service_principal`, `azurerm_role_assignment` ×2 |
-| A5 | **Kubernetes RBAC guardrails** | [K8s doc](https://docs.[dave.io](https://dave.io)/integrations/kubernetes.md) — `dave-agent-read-only` ClusterRole (get/list/watch, **no Secrets, no exec**) + optional `dave-agent-writer` bound to `edit`, used only while a change runs | `modules/kubernetes/rbac-guardrails` | `kubernetes_cluster_role(_binding)`, `kubernetes_service_account`, `kubernetes_network_policy` |
-| A6 | **Repository supply-chain guards** | [SOC 2 page](https://www.[dave.io](https://dave.io)/use-cases/soc2-control-closure) (CC8.1 branch protection) + CI/CD blog ("editing a workflow ≠ reading a build") | `modules/github/repo-guardrails` | `github_branch_protection`, `github_repository` secret scanning, Dependabot, CODEOWNERS, environment approvals |
+| A3 | **GCP keyless WIF identity** | [GCP doc](https://docs.dave.io/integrations/gcp.md) — WIF pool `dave-pool` + provider `dave-aws` + SA `dave-agent`, `roles/viewer`, attribute condition `attribute.aws_role=='<federation ARN>'` | `modules/gcp/wif-identity` | `google_iam_workload_identity_pool(_provider)`, `google_service_account`, `google_iam_*_binding` |
+| A4 | **Azure RBAC identity** | [Azure doc](https://docs.dave.io/integrations/azure.md) — App Registration + **Reader** + **Monitoring Reader** + Graph `Directory.Read.All` (read-only) | `modules/azure/rbac-identity` | `azuread_application`, `azuread_service_principal`, `azurerm_role_assignment` ×2 |
+| A5 | **Kubernetes RBAC guardrails** | [K8s doc](https://docs.dave.io/integrations/kubernetes.md) — `dave-agent-read-only` ClusterRole (get/list/watch, **no Secrets, no exec**) + optional `dave-agent-writer` bound to `edit`, used only while a change runs | `modules/kubernetes/rbac-guardrails` | `kubernetes_cluster_role(_binding)`, `kubernetes_service_account`, `kubernetes_network_policy` |
+| A6 | **Repository supply-chain guards** | [SOC 2 page](https://www.dave.io/use-cases/soc2-control-closure) (CC8.1 branch protection) + CI/CD blog ("editing a workflow ≠ reading a build") | `modules/github/repo-guardrails` | `github_branch_protection`, `github_repository` secret scanning, Dependabot, CODEOWNERS, environment approvals |
 
-### B. Drift detection (source: [drift-detection](https://www.[dave.io](https://dave.io)/use-cases/drift-detection))
+### B. Drift detection (source: [drift-detection](https://www.dave.io/use-cases/drift-detection))
 
-| # | Control | [dave.io](https://dave.io) behavior | Module / change |
+| # | Control | Researched behavior | Module / change |
 | --- | --- | --- | --- |
 | B1 | **Scheduled refresh-only drift gate** | `terraform plan -detailed-exitcode -refresh-only` hourly; field-level diff; "who changed it" via CloudTrail | ✅ done — hourly scans in `.github/workflows/drift-scan.yml` + `.gitlab/ci/drift-scan.yml` |
 | B2 | **Organization-wide audit logging** | SOC 2 CC7.2 "CloudTrail on in every region"; the change shown is `is_multi_region_trail = true` + `enable_log_file_validation = true` | `modules/aws/cloudtrail-org` → multi-region org trail, log-file validation, S3 retention, SSE-KMS |

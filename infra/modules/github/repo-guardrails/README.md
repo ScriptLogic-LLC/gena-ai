@@ -1,9 +1,9 @@
 # github/repo-guardrails
 
 Repository supply-chain guardrails (build.mdc §7 / SOC 2 CC8.1 branch protection + secret
-scanning). dave.io draws the line: reading a build is not editing a workflow — so branch
-protection, required reviews, Dependabot, and secret scanning are codified and enforced on
-every repo.
+scanning). Reading a build is not editing a workflow — so branch protection,
+required reviews, Dependabot, and secret scanning are codified and enforced on every
+repo.
 
 > For **pre-existing** repos, `terraform import` the `github_repository.this` and
 > `github_branch_protection_v3.default` resources first; this module then manages their

@@ -1,5 +1,5 @@
 # Organization-wide audit logging (build.mdc §3.1 / SOC 2 CC7.2 "CloudTrail on in
-# every region"). Matches the dave.io fix verbatim: is_multi_region_trail = true and
+# every region"). Matches the  fix verbatim: is_multi_region_trail = true and
 # enable_log_file_validation = true. Logs land in an immutable, KMS-encrypted bucket
 # with server-side encryption + retention.
 

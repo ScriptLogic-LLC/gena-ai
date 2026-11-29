@@ -6,7 +6,7 @@ layer. It delivers every benefit of **OPA/Rego** — declarative policy, one lan
 deny-by-default, determinism, policy-as-code, testability, auditability, and separation
 of policy from data — expressed in HCL rather than Rego.
 
-The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) and is modeled on **[dave.io](https://dave.io)**'s architecture: *intent in, a plan you can trust out*.
+The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) around this architecture: *intent in, a plan you can trust out*.
 
 | # | Surface | Provider (source) | Notes |
 |---|---|---|---|
@@ -46,7 +46,7 @@ A **control** is any cloud-native authorization/governance object codified in HC
 
 ---
 
-## 2. [dave.io](https://dave.io) principles embedded
+## 2. Operating principles embedded
 
 1. **Three actors, no overlap of privilege** — planner (read-only) · reviewer (human, no write creds) · runner (JIT write creds, executes only the approved plan).
 2. **Read-default, writes just-in-time** — standing read identity; a separate write identity is minted per approved plan and expires at run end.
@@ -74,7 +74,7 @@ A **control** is any cloud-native authorization/governance object codified in HC
 │   (mirrors the GitHub workflows; gated by $TG_CI_PROVIDER — same section)
 ├── docs/
 │   ├── README.md                    # this file
-│   └── backlog.md                   # [dave.io](https://dave.io) control research → module roadmap
+│   └── backlog.md                   # control research → module roadmap
 └── infra/                           # the runnable platform
     ├── root.hcl                     # org conventions · per-cloud variables (incl. TG_CI_PROVIDER) ·
     │                                 mandatory tags · permission-kernel + plan-checksum hooks
@@ -240,9 +240,9 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 
 ---
 
-## 9. [dave.io](https://dave.io) → this-repo mapping
+## 9. Operating model → this-repo mapping
 
-| [dave.io](https://dave.io) concept | Lands here |
+| Operating concept | Lands here |
 | --- | --- |
 | Intent in / deterministic plan out | `root.hcl` hooks + CI plan checksum |
 | Planner vs reviewer vs runner | `modules/aws/identity-oidc` read/elevated-write split |
@@ -257,7 +257,7 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 
 ---
 
-*Modeled on **[dave.io](https://dave.io)**'s "intent-in / deterministic-plan-out" architecture. Implemented with Cline MDC rules, Terraform, Terragrunt, and GitHub Actions — with GitLab CI mirrors selected via `TG_CI_PROVIDER`.*
+*Intent-in / deterministic-plan-out architecture, implemented with Cline MDC rules, Terraform, Terragrunt, and GitHub Actions — with GitLab CI mirrors selected via `TG_CI_PROVIDER`.*
 
 ## 10. Test suite (`tests/` — bash module checks)
 

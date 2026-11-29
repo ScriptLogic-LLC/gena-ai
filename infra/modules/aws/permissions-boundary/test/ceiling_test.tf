@@ -1,4 +1,4 @@
-# terraform test fixture — permissions boundary ceilings (build.mdc §3.1 / dave.io).
+# terraform test fixture — permissions boundary ceilings (build.mdc §3.1 / ).
 # Asserts the read ceiling contains no write verbs and includes SimulatePrincipalPolicy.
 # Run: terraform test -run TestPermissionsBoundary
 

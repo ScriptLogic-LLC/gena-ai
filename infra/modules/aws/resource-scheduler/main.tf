@@ -1,4 +1,4 @@
-# Off-hours resource scheduler (build.mdc §3.1 / dave.io FinOps: "Dev and staging
+# Off-hours resource scheduler (build.mdc §3.1 / FinOps: "Dev and staging
 # switch off at night", schedule = "weekdays 07:00-20:00"). Scales named Auto Scaling
 # groups to/from zero on cron recurrences so non-production workloads cost nothing
 # overnight and on weekends.

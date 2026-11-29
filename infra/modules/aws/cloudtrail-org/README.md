@@ -1,10 +1,9 @@
 # aws/cloudtrail-org
 
-Organization-wide audit logging (build.mdc §3.1 / SOC 2 CC7.2). Creates a multi-region org
-trail with log-file validation — the exact change dave.io shows for "CloudTrail is not
-enabled across all regions" (`is_multi_region_trail = true` +
-`enable_log_file_validation = true`) — writing to an immutable, KMS-encrypted, versioned
-S3 bucket with retention.
+Organization-wide audit logging (build.mdc §3.1 / SOC 2 CC7.2). Creates a multi-region
+organization trail with log-file validation, written to an immutable,
+KMS-encrypted, versioned S3 bucket with retention. The trail is enabled with
+`is_multi_region_trail = true` and `enable_log_file_validation = true`.
 
 Deploy once, in the management account.
 

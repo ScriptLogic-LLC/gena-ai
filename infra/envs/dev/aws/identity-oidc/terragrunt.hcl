@@ -50,7 +50,7 @@ inputs = {
   github_org  = get_env("TG_GITHUB_ORG", "acme")
   github_repo = get_env("TG_GITHUB_REPO", "infra")
 
-  # Elevated write role: opt in (module default is read-only, dave.io §5.1).
+  # Elevated write role: opt in (module default is read-only,  §5.1).
   enable_elevated_role = true
 
   # Attach the hard ceiling from modules/aws/permissions-boundary:

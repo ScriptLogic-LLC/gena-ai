@@ -1,6 +1,6 @@
 # aws/permissions-boundary
 
-IAM permissions-boundary **ceilings** for control identities (build.mdc §3.1 / dave.io AWS
+IAM permissions-boundary **ceilings** for control identities (build.mdc §3.1 / AWS
 integration contract). A permissions boundary is an allowlist applied as the hard upper
 bound on a role: even a role carrying `AdministratorAccess` cannot perform an action
 outside it.
@@ -13,9 +13,9 @@ stays read-only *by construction*, not by reviewer diligence:
 - `boundary elevated` — the read ceiling PLUS the bounded write verbs the approved
   controls need.
 
-dave.io requires the boundary to permit `iam:SimulatePrincipalPolicy` so the agent can
-verify its own effective permissions — enforced here with `precondition`s on both
-policies, plus guards that refuse writes in the read ceiling and `*`/`iam:*` in the
+The control contract requires the boundary to permit `iam:SimulatePrincipalPolicy` so the
+agent can verify its own effective permissions — enforced here with `precondition`s on
+both policies, plus guards that refuse writes in the read ceiling and `*`/`iam:*` in the
 elevated one.
 
 Wire `read_role <- read_boundary_arn` and `write_role <- elevated_boundary_arn` through

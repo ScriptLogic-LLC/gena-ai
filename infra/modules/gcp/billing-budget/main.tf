@@ -1,4 +1,4 @@
-# FinOps guardrails (build.mdc §3.5 / dave.io cloud-cost): a hard monthly billing
+# FinOps guardrails (build.mdc §3.5 / cloud-cost compliance): a hard monthly billing
 # budget with namespace forecast + discovered thresholds for a GCP billing account.
 # No tags are supported on this resource; the budget is named <org>-<env>.
 

@@ -1,4 +1,4 @@
-# FinOps guardrails (build.mdc §3.6 / dave.io cloud-cost): a hard monthly subscription
+# FinOps guardrails (build.mdc §3.6 / cloud-cost compliance): a hard monthly subscription
 # budget with forecast + actual thresholds for Azure.
 
 resource "azurerm_consumption_budget_subscription" "monthly" {

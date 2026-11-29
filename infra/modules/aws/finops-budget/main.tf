@@ -1,4 +1,4 @@
-# FinOps guardrails (build.mdc §3.1 / dave.io cloud-cost): a hard monthly cost
+# FinOps guardrails (build.mdc §3.1 / cloud-cost compliance): a hard monthly cost
 # budget with forecast + actual alerts, plus Cost Explorer anomaly detection.
 # Findings close only when the saving shows up on the next bill.
 
@@ -53,7 +53,7 @@ resource "aws_budgets_budget" "monthly" {
   tags = merge(var.mandatory_tags, { purpose = "finops-budget" })
 }
 
-# Cost Explorer anomaly detection (dave.io FinOps: "confirm on the next bill").
+# Cost Explorer anomaly detection (FinOps: "confirm on the next bill").
 resource "aws_ce_anomaly_monitor" "service" {
   count             = var.enable_anomaly_alerts ? 1 : 0
   name              = "${var.org}-${var.env}-anomaly-service"

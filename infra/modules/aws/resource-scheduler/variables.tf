@@ -21,7 +21,7 @@ variable "autoscaling_group_names" {
 variable "off_recurrence" {
   type        = string
   default     = "0 20 * * 1-5"
-  description = "Cron (UTC) to scale down off-hours; default 20:00 weekdays (dave.io '07:00-20:00')."
+  description = "Cron (UTC) to scale down off-hours; default 20:00 weekdays ( '07:00-20:00')."
 }
 
 variable "on_recurrence" {
