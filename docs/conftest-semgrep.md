@@ -45,6 +45,9 @@ conftest test --policy infra/.conftest/policies --all-namespaces <tfplan.json>
 - **Warn**: FinOps budget using `required_tags` that fails to require all four root
   mandatory tags (the C3 tagging contract; the module-level `precondition` is the hard
   gate, this policy is the plan-JSON mirror)
+- **Warn**: FinOps budget with `allow_unattributed = true` (C4 exception — must be an
+  explicit, reviewable leaf decision; only the budget resources are count-gated off,
+  the required-tags contract stays enforced)
 - **Warn**: KMS key without rotation enabled
 - **Pass**: Deny baseline SCP present
 - **Pass**: Read-only (triagero) role present

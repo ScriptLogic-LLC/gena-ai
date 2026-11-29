@@ -7,6 +7,7 @@ locals {
 }
 
 resource "oci_budget_budget" "monthly" {
+  count          = var.allow_unattributed ? 0 : 1
   compartment_id = var.tenancy_ocid
   display_name   = local.budget_name
   amount         = var.monthly_limit
@@ -25,8 +26,14 @@ resource "oci_budget_budget" "monthly" {
   }
 }
 
+# Cost-center evidence (backlog C4): oci_budget_budget uses freeform_tags
+# (the C3 contract). Defined tags are NOT managed here — they require a
+# predefined namespace in the tenancy, which this module does not create;
+# do not claim defined_tags enforcement. Alert rules are count-gated with
+# the budget so allow_unattributed=true also skips them.
 resource "oci_budget_alert_rule" "forecast" {
-  budget_id      = oci_budget_budget.monthly.id
+  count          = var.allow_unattributed ? 0 : 1
+  budget_id      = one(oci_budget_budget.monthly[*].id)
   type           = "FORECAST"
   threshold      = var.alert_threshold_percent
   threshold_type = "PERCENTAGE"
@@ -35,7 +42,8 @@ resource "oci_budget_alert_rule" "forecast" {
 }
 
 resource "oci_budget_alert_rule" "actual" {
-  budget_id      = oci_budget_budget.monthly.id
+  count          = var.allow_unattributed ? 0 : 1
+  budget_id      = one(oci_budget_budget.monthly[*].id)
   type           = "ACTUAL"
   threshold      = 100
   threshold_type = "PERCENTAGE"

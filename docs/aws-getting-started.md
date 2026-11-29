@@ -30,7 +30,7 @@ AWS Getting Started for Controls-as-Code engine.
    aws sts get-caller-identity
    ```
 
-## FinOps wiring (C3)
+## FinOps wiring (C3 + C4)
 
 `infra/envs/dev/aws/finops-budget/terragrunt.hcl` passes
 `mandatory_tags = local.common.mandatory_tags` (defined once in `infra/root.hcl`),
@@ -39,7 +39,11 @@ and the module's `required_tags` contract requires every four-tag key
 otherwise `plan` fails before apply. The validated ownership tags surface as the
 `cost_allocation_tags` output, which is how cost evidence is assembled per
 account. The real budget tags live on `aws_budgets_budget` itself (native `tags`
-argument).
+argument). Cost Explorer attribution is driven by `aws_ce_cost_allocation_tag`
+with **verbatim hyphenated** `tag_key`s (`cost-center`, `data-classification`) —
+underscored keys would never attribute spend. `allow_unattributed` (C4, default
+`false`) count-gates the budget and CE tags off for deliberate exceptions; the
+`budget_id` output then emits `null` so the exception is visible.
 
 ## Next steps
 

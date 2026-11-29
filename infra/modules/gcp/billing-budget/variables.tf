@@ -62,3 +62,9 @@ variable "mandatory_labels" {
   default     = {}
   description = "Cost-allocation labels recorded as ownership evidence for the budget."
 }
+
+variable "allow_unattributed" {
+  type        = bool
+  default     = false
+  description = "Set true only for deliberate exceptions: skip creating google_billing_budget (C4 cost-center enforcement guard)."
+}

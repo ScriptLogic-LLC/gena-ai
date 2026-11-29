@@ -63,3 +63,9 @@ variable "freeform_tags" {
   default     = {}
   description = "Freeform tags (§8 mandatory tags)."
 }
+
+variable "allow_unattributed" {
+  type        = bool
+  default     = false
+  description = "Set true only for deliberate exceptions: skip creating oci_budget_budget (C4 cost-center enforcement guard)."
+}

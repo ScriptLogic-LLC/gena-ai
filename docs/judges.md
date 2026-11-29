@@ -126,7 +126,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 | `tflint` (GATING, default ON) | loops `infra/modules/*/*` via `.tflint.hcl` in both CIs; skips disabled modules from the registry |
 | `Checkov` (GATING, default ON) | 44 passing / 8 intentional skips (`.checkov.yml` calibration header, BASELINED 2026-11-26); flags are *not* soft-fail |
 | `conftest` / `semgrep` / `trivy` / `trufflehog` / `infracost` | advisory or documented-skip; never gate the build |
-| Commit gate for any budget module | plan fails if `required_tags` are not all present (C3) |
+| Commit gate for any budget module | plan fails if `required_tags` are not all present (C3); plan fails if only a subset of tags is supplied (C4 partial fixtures); `allow_unattributed=true` is the only way to render a null budget evidence ID |
 
 ## What it takes to tighten things up (so claims don't drift from gibberish)
 

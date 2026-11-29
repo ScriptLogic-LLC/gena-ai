@@ -13,6 +13,7 @@ locals {
 }
 
 resource "aws_budgets_budget" "monthly" {
+  count        = var.allow_unattributed ? 0 : 1
   name         = local.budget_name
   budget_type  = "COST"
   limit_amount = tostring(var.monthly_limit)
@@ -55,6 +56,37 @@ resource "aws_budgets_budget" "monthly" {
   }
 
   tags = merge(var.mandatory_tags, { purpose = "finops-budget" })
+}
+
+# FinOps: "confirm on the next bill" — cost-allocation tags activate the
+# cost_center cost category. Required tags become resource tags so spend is
+# attributable to an owner, and the ownership evidence is visible in Cost
+# Explorer (the cost_center dimension). Sensitive: plan-time validation only.
+# NOTE: CE tag_key must match the resource tag key verbatim — root uses
+# hyphens ("cost-center", "data-classification"), NOT underscores, so
+# aws_ce_cost_allocation_tag with "cost_center" would never attribute spend.
+resource "aws_ce_cost_allocation_tag" "cost_center" {
+  count   = var.allow_unattributed ? 0 : 1
+  tag_key = "cost-center"
+  status  = "Active"
+}
+
+resource "aws_ce_cost_allocation_tag" "owner" {
+  count   = var.allow_unattributed ? 0 : 1
+  tag_key = "owner"
+  status  = "Active"
+}
+
+resource "aws_ce_cost_allocation_tag" "data_classification" {
+  count   = var.allow_unattributed ? 0 : 1
+  tag_key = "data-classification"
+  status  = "Active"
+}
+
+resource "aws_ce_cost_allocation_tag" "compliance" {
+  count   = var.allow_unattributed ? 0 : 1
+  tag_key = "compliance"
+  status  = "Active"
 }
 
 # Cost Explorer anomaly detection (FinOps: "confirm on the next bill").

@@ -1,11 +1,11 @@
 output "budget_id" {
-  description = "ID of the monthly billing budget (evidence artifact)."
-  value       = google_billing_budget.monthly.id
+  description = "ID of the monthly billing budget (evidence artifact). Empty when allow_unattributed is true (C4 guard off)."
+  value       = try(one(google_billing_budget.monthly[*].id), null)
 }
 
 output "display_name" {
   description = "Display name of the monthly billing budget."
-  value       = google_billing_budget.monthly.display_name
+  value       = try(one(google_billing_budget.monthly[*].display_name), null)
 }
 
 output "cost_allocation_labels" {

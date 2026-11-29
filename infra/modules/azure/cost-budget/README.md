@@ -8,3 +8,4 @@ FinOps guardrails (build.mdc §3.6 / cloud-cost compliance). A hard monthly subs
 
 ## Inputs
 - `org`, `env`, `subscription_id`, `monthly_limit`, `budget_start_date`, `budget_end_date`, `alert_threshold_percent`, `alert_email_addresses`
+- optional: `required_tags` (C3 allow-list), `mandatory_tags`, `allow_unattributed` (C4 guard — set true only for deliberate unattributed exceptions; budget IDs emit null)

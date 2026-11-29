@@ -7,6 +7,7 @@ locals {
 }
 
 resource "google_billing_budget" "monthly" {
+  count           = var.allow_unattributed ? 0 : 1
   billing_account = var.billing_account
   display_name    = "${var.org}-${var.env}-monthly-budget"
 

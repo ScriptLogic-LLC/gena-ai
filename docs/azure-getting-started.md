@@ -26,7 +26,7 @@ The Azure leaf `infra/envs/dev/azure/cost-budget/terragrunt.hcl` sets
 (default `cloudteam@example.com`) because the module requires alert routing to be
 configured (see "FinOps wiring" below).
 
-## FinOps wiring (C3)
+## FinOps wiring (C3 + C4)
 
 `infra/envs/dev/azure/cost-budget/terragrunt.hcl` passes
 `mandatory_tags = local.common.mandatory_tags` (defined once in `infra/root.hcl`),
@@ -34,7 +34,10 @@ and the module's `required_tags` contract requires every four-tag key
 (`owner`, `cost-center`, `data-classification`, `compliance`) to be present —
 otherwise `plan` fails before apply. The validated ownership tags surface as the
 `cost_allocation_tags` output, which is how cost evidence is assembled per
-subscription.
+subscription. Azure consumption budgets expose no tags/labels argument on the
+resource itself, so tags are the module-boundary + evidence-output contract.
+`allow_unattributed` (C4, default `false`) count-gates the budget off for
+deliberate exceptions; the `budget_id` output then emits `null`.
 
 ```bash
 # Configure the Azure FinOps budget

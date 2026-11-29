@@ -194,6 +194,11 @@ case "$CLOUD/$NAME" in
       module "u" { source = "../../infra/modules/aws/finops-budget"
         org = "acme" env = "dev" monthly_limit = 100
         alert_email_addresses = ["team@example.com"] mandatory_tags = {} }'
+    fixture_fail_expected "partial-cost-tags" '
+      module "u" { source = "../../infra/modules/aws/finops-budget"
+        org = "acme" env = "dev" monthly_limit = 100
+        alert_email_addresses = ["team@example.com"]
+        mandatory_tags = { "owner" = "platform-engineering" } }'
     fixture_fail_expected "negative-limit" '
       module "u" { source = "../../infra/modules/aws/finops-budget"
         org = "acme" env = "dev" monthly_limit = -1
@@ -207,6 +212,10 @@ case "$CLOUD/$NAME" in
     fixture_fail_expected "missing-cost-labels" '
       module "u" { source = "../../infra/modules/gcp/billing-budget"
         org = "acme" env = "dev" billing_account = "billing" mandatory_labels = {} }'
+    fixture_fail_expected "partial-cost-labels" '
+      module "u" { source = "../../infra/modules/gcp/billing-budget"
+        org = "acme" env = "dev" billing_account = "billing"
+        mandatory_labels = { "owner" = "platform-engineering" } }'
     ;;
   azure/cost-budget)
     fixture_fail_expected "missing-cost-tags" '
@@ -214,6 +223,11 @@ case "$CLOUD/$NAME" in
         org = "acme" env = "dev" subscription_id = "00000000-0000-0000-0000-000000000000"
         monthly_limit = 100 alert_email_addresses = ["team@example.com"]
         mandatory_tags = {} }'
+    fixture_fail_expected "partial-cost-tags" '
+      module "u" { source = "../../infra/modules/azure/cost-budget"
+        org = "acme" env = "dev" subscription_id = "00000000-0000-0000-0000-000000000000"
+        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
+        mandatory_tags = { "owner" = "platform-engineering" } }'
     ;;
   oci/budget)
     fixture_fail_expected "missing-cost-tags" '
@@ -221,6 +235,11 @@ case "$CLOUD/$NAME" in
         org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
         monthly_limit = 100 alert_email_addresses = ["team@example.com"]
         freeform_tags = {} }'
+    fixture_fail_expected "partial-cost-tags" '
+      module "u" { source = "../../infra/modules/oci/budget"
+        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
+        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
+        freeform_tags = { "owner" = "platform-engineering" } }'
     ;;
   aws/s3-public-access)
     fixture_fail_expected "empty-org" '

@@ -2,6 +2,7 @@
 # budget with forecast + actual thresholds for Azure.
 
 resource "azurerm_consumption_budget_subscription" "monthly" {
+  count           = var.allow_unattributed ? 0 : 1
   name            = "${var.org}-${var.env}-monthly-cost"
   subscription_id = var.subscription_id
   amount          = var.monthly_limit

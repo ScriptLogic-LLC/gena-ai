@@ -12,4 +12,4 @@ Realm-agnostic; pass the gov tenancy OCID and set `TG_OCI_GOV_*` in the leaf.
 ## Inputs
 - `org`, `env`, `tenancy_ocid`, `freeform_tags`
 - optional: `monthly_limit`, `alert_threshold_percent`, `alert_email_addresses`,
-  `alert_message`
+  `alert_message`, `required_tags` (C3 allow-list), `allow_unattributed` (C4 guard — set true only for deliberate unattributed exceptions; budget IDs emit null)

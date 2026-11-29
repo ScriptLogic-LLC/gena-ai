@@ -99,7 +99,7 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | IAM permissions-boundary ceiling | `modules/aws/permissions-boundary` | ✅ validated |
 | Org-trail audit logging | `modules/aws/cloudtrail-org` | ✅ validated |
 | Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
-| Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated (C3) |
+| Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated (C3, C4) |
 | ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated (C3) |
 | MFA enforcement (deny-without-MFA SCP + password policy) | `modules/aws/mfa-baseline` | ✅ validated |
 | Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
@@ -109,17 +109,17 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | Stale access removal (Access Analyzer + user inventory) | `modules/aws/iam-access-review` | ✅ validated |
 | Cloud alarm baselines | `modules/aws/alarms-baseline` | ✅ validated |
 | Org Policy + IAM Deny | `modules/gcp/org-policy-baseline` | ✅ validated |
-| GCP billing budget | `modules/gcp/billing-budget` | ✅ validated (C3) |
+| GCP billing budget | `modules/gcp/billing-budget` | ✅ validated (C3, C4) |
 | Keyless WIF identity (read/write split) | `modules/gcp/wif-identity` | ✅ validated |
 | GCP alert policies | `modules/gcp/alert-policies` | ✅ validated |
 | Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
-| Azure subscription budget | `modules/azure/cost-budget` | ✅ validated (C3) |
+| Azure subscription budget | `modules/azure/cost-budget` | ✅ validated (C3, C4) |
 | Azure RBAC identity (Reader + federated) | `modules/azure/rbac-identity` | ✅ validated |
 | CIS/SOC 2 initiative + evidence export | `modules/azure/cis-initiative` | ✅ validated |
 | Azure Monitor alerts | `modules/azure/monitor-alerts` | ✅ validated |
 | Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
 | Keyless read/write identity split | `modules/oci/identity-dynamic-group` | ✅ validated |
-| Tenancy monthly budget | `modules/oci/budget` | ✅ validated (C3) |
+| Tenancy monthly budget | `modules/oci/budget` | ✅ validated (C3, C4) |
 | Cloud Guard detective baseline | `modules/oci/cloud-guard-baseline` | ✅ validated |
 | OCI monitor alerts | `modules/oci/monitor-alerts` | ✅ validated |
 | Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
@@ -276,7 +276,18 @@ registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `Bu
 
 No new provider families — pure AWS/Azure/GCP/OCI extension of the existing FinOps (C1/C2).
 
-Remaining backlog beyond C3: F2/F3 (PagerDuty, Datadog), D2 (Wiz/Snyk packaging), G3 (Backblaze/Neon), H1 (AI governance), §8.5 git-ref pinning and §8.6 national-sovereign leaves.
+Remaining backlog beyond C3/C4: F2/F3 (PagerDuty, Datadog), D2 (Wiz/Snyk packaging), G3 (Backblaze/Neon), H1 (AI governance), §8.5 git-ref pinning and §8.6 national-sovereign leaves.
+
+## 8.2. C4 — cost-center enforcement (`allow_unattributed` guard)
+
+Same 4 budget modules as C3 (`aws/finops-budget`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget`).
+
+| Item | What landed |
+|---|---|
+| `allow_unattributed` (bool, default `false`) | `false` = budget + (AWS) `aws_ce_cost_allocation_tag` resources are created (`count = 0/1`); `true` = budget resources are count-gated off and `budget_id`/`budget_name` emit `null` so unattributed spend is detectable. Required-tags contract stays enforced either way — the flag guards *budget existence*, not tag presence. |
+| AWS CE attribution | `aws_ce_cost_allocation_tag` `tag_key`s are now **verbatim hyphenated** (`cost-center`, `data-classification`) to match the resource tags — the prior underscored form would never attribute spend in Cost Explorer. `cost_allocation_tag_keys` output now returns `var.required_tags` verbatim. |
+| Partial-tag fixtures | `partial-cost-tags` / `partial-cost-labels` added for all 4 modules: a single tag (`owner`) must also fail — the full 4-tag allow-list is the contract, not a non-empty map. |
+| Provider honesty | GCP `google_billing_budget` has no resource labels/tags argument — labels are module-boundary + evidence output only. Azure consumption budgets expose no tags/labels either. OCI `defined_tags` are **not** created by this module (namespace must pre-exist in the tenancy) — do not claim defined-tags enforcement. |
 
 
 ## 9. Operating model → this-repo mapping
@@ -385,15 +396,15 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | identity-oidc | ✅ | ✅ | ✅ | read/write ARNs, OIDC ARN | org/env/github/repo, opt-in elevated, boundary, session | roles + attachments |
 | permissions-boundary | ✅ | ✅ | ✅ | boundary ARN/name/id | org/env, boundary_actions, tags | boundary policy + preconditions |
 | cloudtrail-org | ✅ | ✅ | ✅ | trail/bucket/KMS outputs | org/env, trail/retention vars, tags | trail + KMS + bucket stack |
-| finops-budget | ✅ | ✅ | ✅ | budget ID/name, anomaly ARN, `cost_allocation_tags` | org/env, limits, SNS/emails, `required_tags` + `mandatory_tags` | budget + CE monitor/subscription + validated ownership tagging |
+| finops-budget | ✅ | ✅ | ✅ | budget ID/name, anomaly ARN, `cost_allocation_tags`, `cost_allocation_tag_keys` | org/env, limits, SNS/emails, `required_tags` + `mandatory_tags`, `allow_unattributed` | budget + CE monitor/subscription + validated ownership tagging + CE cost-allocation (C4) |
 | resource-scheduler | ✅ | ✅ | ✅ | — | org/env, ASG names, cron windows, `required_tags` + `mandatory_tags` | up/down scale schedules |
 | scp-deny-baseline | ✅ | ✅ | ✅ | policy ID/ARN/document/targets | org/env, deny_actions, target_ids | SCP + attachments |
 | s3-public-access | ✅ | ✅ | ✅ | block ID, config-rule ARN | org/env, tags | account block + Config rule |
-| billing-budget | ✅ | ✅ | ✅ | budget ID/display name, `cost_allocation_labels` | org/env, billing account, limits, `required_tags` + `mandatory_labels` | billing budget (labels on the evidence model — `google_billing_budget` takes no resource labels) |
-| cost-budget | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` | org/env, subscription, dates/emails, `required_tags` + `mandatory_tags` | consumption budget |
+| billing-budget | ✅ | ✅ | ✅ | budget ID/display name, `cost_allocation_labels` (null when `allow_unattributed`) | org/env, billing account, limits, `required_tags` + `mandatory_labels`, `allow_unattributed` | billing budget (labels on the evidence model — `google_billing_budget` takes no resource labels) |
+| cost-budget | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` (null when `allow_unattributed`) | org/env, subscription, dates/emails, `required_tags` + `mandatory_tags`, `allow_unattributed` | consumption budget |
 | identity-baseline | ✅ | ✅ | ✅ | policy output | org/env, compartment/policy vars | compartment + identity policy |
 | identity-dynamic-group | ✅ | ✅ | ✅ | read/write group+policy OCIDs | org/env, matching rules, opt-in elevated, scoped write | dynamic groups + least-privilege policies |
-| budget (OCI) | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` | org/env, limit, alert %, emails, `required_tags` + `freeform_tags` | budget + forecast/actual alerts |
+| budget (OCI) | ✅ | ✅ | ✅ | budget ID/name, `cost_allocation_tags` (null when `allow_unattributed`) | org/env, limit, alert %, emails, `required_tags` + `freeform_tags`, `allow_unattributed` | budget + forecast/actual alerts |
 | cloud-guard-baseline | ✅ | ✅ | ✅ | config + target OCIDs | org/env, reporting region, recipes | Cloud Guard config + target |
 | access-baseline | ✅ | ✅ | ✅ | policy outputs | org/env, zone/rule vars | access policy + ruleset |
 | repo-guardrails | ✅ | ✅ | ✅ | repo + branch-protection outputs | `repositories`, branch/reviews, scanning flags | repo settings + `branch_protection_v3` |

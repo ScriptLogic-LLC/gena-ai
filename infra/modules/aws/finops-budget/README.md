@@ -13,3 +13,4 @@ Follow-up (documented, not yet wired): `aws_budgets_budget_action` to auto-apply
 
 ## Inputs
 - `org`, `env`, `monthly_limit`, `alert_threshold_percent`, `alert_sns_topic_arns`, `alert_email_addresses`, `account_id`, `enable_anomaly_alerts`, `mandatory_tags`
+- optional: `required_tags` (C3 allow-list), `allow_unattributed` (C4 guard — set true only for deliberate unattributed exceptions; budget IDs emit null)

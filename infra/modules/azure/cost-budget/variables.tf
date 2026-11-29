@@ -72,3 +72,9 @@ variable "mandatory_tags" {
   default     = {}
   description = "Cost-allocation tags (ownership-tracing evidence, C3). Must include every required_tags key."
 }
+
+variable "allow_unattributed" {
+  type        = bool
+  default     = false
+  description = "Set true only for deliberate exceptions: skip creating azurerm_consumption_budget_subscription (C4 cost-center enforcement guard)."
+}

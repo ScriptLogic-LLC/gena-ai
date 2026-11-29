@@ -63,6 +63,12 @@ variable "required_tags" {
   }
 }
 
+variable "allow_unattributed" {
+  type        = bool
+  default     = false
+  description = "Set true only for deliberate exceptions: skip creating aws_budgets_budget and aws_ce_cost_allocation_tag resources (C4 cost-center enforcement guard)."
+}
+
 variable "mandatory_tags" {
   type        = map(string)
   default     = {}
