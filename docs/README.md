@@ -306,7 +306,7 @@ cd tests && bash run_all.sh
 
 ```
 === Controls-as-Code Test Suite ===
-Testing 17 modules
+Testing 20 modules
 
 --- Testing module: identity-oidc ---
    PASS: init

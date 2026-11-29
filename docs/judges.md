@@ -82,7 +82,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 ## Judge Details
 
 ### tflint (GATING)
-- **What it does**: Runs `tflint init` + `--module` against all 17 validated modules
+- **What it does**: Runs `tflint init` + `--module` against all 20 validated modules
 - **Fails the pipeline** on any error
 - **Uses**: `.tflint.hcl` (preset = recommended + cloud rulesets)
 - **Why it matters**: Catches formatting, deprecation, and provider-misuse errors before they reach Checkov or the runner

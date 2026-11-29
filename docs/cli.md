@@ -114,7 +114,7 @@ gena modules list
 # One module in detail
 gena modules status bunny/pullzone-controls
 
-# Exclude the Bunny reference module from CI-driven walks
+# Exclude the Bunny module from CI-driven walks
 gena modules disable bunny/pullzone-controls
 gena modules enable bunny/pullzone-controls
 

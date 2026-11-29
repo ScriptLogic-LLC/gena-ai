@@ -20,9 +20,8 @@ Bunny.net is a edge network and storage solution. This guide covers the Bunny.ne
 #### 2. Configuration
 Update your `.env` file with Bunny credentials:
 ```bash
-export TG_BUNNY_STORAGE_ZONE="your-storage-zone"
-export TG_BUNNY_EDGE_NODE="your-edge-node"
-export TG_BUNNY_ACCESS_KEY="your-access-key"
+export BUNNYNET_API_KEY="your-api-key"
+export TG_BUNNY_ORIGIN_URL="https://your-origin.com"
 ```
 
 #### 3. Module Configuration
@@ -64,9 +63,8 @@ resource "bunnynet_pullzone" "this" {
 gena modules enable bunny/pullzone-controls
 
 # Or via Terraform variables
-export TG_BUNNY_STORAGE_ZONE="your-storage-zone"
-export TG_BUNNY_EDGE_NODE="your-edge-node"
-export TG_BUNNY_ACCESS_KEY="your-access-key"
+export BUNNYNET_API_KEY="your-api-key"
+export TG_BUNNY_ORIGIN_URL="https://your-origin.com"
 ```
 
 ### CLI Commands
@@ -88,53 +86,40 @@ gena modules disable aws/scp-deny-baseline
 
 ### Security Best Practices
 
-#### 1. Pull Zone Configuration
+#### 1. Pull Zone (deny-by-default)
 ```hcl
-# Pull zone with deny-by-default rules
-resource "bunny_pullzone" "this" {
-  name       = "secure-pullzone"
-  origin_url = "https://your-origin.com"
-  
-  # Deny-by-default rules
-  deny_by_default = true
-  
-  # Allowlist specific URLs
-  allowlist {
-    url = "https://your-origin.com/*
+resource "bunnynet_pullzone" "secure" {
+  name = "secure-pullzone"
+
+  origin {
+    type = "OriginUrl"
+    url  = "https://your-origin.com"
   }
+
+  routing {
+    tier = "Standard"
+  }
+
+  # Fail closed: token auth + hotlink/referer protection on by default.
+  token_auth_enabled = true
+  block_no_referer   = true
+  block_root_path    = true
 }
 ```
 
-#### 2. Edge Node Configuration
+#### 2. Storage Zone (private access)
 ```hcl
-# Edge node configuration
-resource "bunny_edge_node" "this" {
-  zone_id   = "your-zone-id"
-  edge_name   = "your-edge-node"
-  
-  # Security settings
-  deny_by_default = true
-  allowlist = [
-    "https://your-origin.com/*
-  ]
+resource "bunnynet_storage_zone" "secure" {
+  name      = "secure-storage"
+  zone_tier = "Edge"
+  region    = "DE"
 }
 ```
 
-#### 3. Storage Zone Configuration
-```hcl
-# Storage zone configuration
-resource "bunny_storage_zone" "this" {
-  name          = "storage-zone"
-  description   = "Backup storage zone"
-  storage_class = "standard"
-  
-  # Retention policy
-  retention_days = 365
-  
-  # Access control
-  access_control = "private"
-}
-```
+#### 3. Edge rules (deny-by-default allowlists)
+Attach deny-by-default edge rules to the pull zone via `bunnynet_pullzone_edgerule`,
+`bunnynet_pullzone_waf_rule`, `bunnynet_pullzone_ratelimit_rule`, and
+`bunnynet_pullzone_access_list`; drive allowlists from `tfvars` so policy stays decoupled.
 
 ## CLI Integration
 
@@ -144,9 +129,8 @@ resource "bunny_storage_zone" "this" {
 gena modules enable bunny/pullzone-controls
 
 # Or via Terraform variables
-export TG_BUNNY_STORAGE_ZONE="your-storage-zone"
-export TG_BUNNY_EDGE_NODE="your-edge-node"
-export TG_BUNNY_ACCESS_KEY="your-access-key"
+export BUNNYNET_API_KEY="your-api-key"
+export TG_BUNNY_ORIGIN_URL="https://your-origin.com"
 ```
 
 ### CLI Commands for Bunny
@@ -168,23 +152,19 @@ gena modules disable aws/scp-deny-baseline
 
 ## Security Checklist
 
-- [ ] Pull zone with deny-by-default
-- [ ] Edge node configured with allowlist
-- [ ] Storage zone configured with retention
-- [ ] Access control set to private
-- [ ] Rate limiting configured
+- [ ] Pull zone with token auth + hotlink protection (deny-by-default)
+- [ ] Storage zone created (private access)
+- [ ] Edge rules attached (WAF / rate limit / access list)
 - [ ] Cache control configured
 
 ## Getting Started Checklist
 
 - [ ] Create Bunny.net account
 - [ ] Create storage zone
-- [ ] Create edge node
 - [ ] Configure pull zone with deny-by-default
-- [ ] Configure edge node with allowlist
-- [ ] Configure storage zone with retention
+- [ ] Attach edge rules (WAF / rate limit / access list)
 - [ ] Enable Bunny module in CI
-- [ ] Configure CLI variables
+- [ ] Configure CLI variables (BUNNYNET_API_KEY)
 - [ ] Run initial CI pipeline
 - [ ] Review SARIF/conftest artifacts
 - [ ] Enable additional judges as needed
