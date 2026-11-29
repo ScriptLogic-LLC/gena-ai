@@ -44,9 +44,3 @@ inputs = {
   autoscaling_group_names = [] # populate with dev/staging ASG names
   mandatory_tags          = local.common.mandatory_tags
 }
-
-dependency {
-  paths = [
-    "../scp-baseline"
-  ]
-}

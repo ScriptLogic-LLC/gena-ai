@@ -39,7 +39,8 @@ terraform {
 }
 
 inputs = {
-  org             = local.common.org
-  env             = local.env
-  billing_account = local.cfg.billing_account
+  org              = local.common.org
+  env              = local.env
+  billing_account  = local.cfg.billing_account
+  mandatory_labels = local.common.mandatory_tags
 }

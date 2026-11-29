@@ -44,13 +44,7 @@ inputs = {
   account_id              = local.cfg.account_id
   monthly_limit           = 1000
   alert_threshold_percent = 85
-  alert_sns_topic_arns    = []                       # populate with an SNS topic ARN
-  alert_email_addresses   = []                       # populate with real addresses (no placeholder)
+  alert_sns_topic_arns    = [] # populate with an SNS topic ARN
+  alert_email_addresses   = [] # populate with real addresses (no placeholder)
   mandatory_tags          = local.common.mandatory_tags
-}
-
-dependency {
-  paths = [
-    "../scp-baseline"
-  ]
 }

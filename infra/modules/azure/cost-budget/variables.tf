@@ -53,3 +53,22 @@ variable "alert_email_addresses" {
   default     = []
   description = "Email addresses for budget alerts (PII — mark sensitive, replace placeholder)."
 }
+
+variable "required_tags" {
+  type        = list(string)
+  default     = ["owner", "cost-center", "data-classification", "compliance"]
+  description = "Tag keys that must be present in mandatory_tags (same four keys as root.hcl)."
+  validation {
+    condition = alltrue([
+      for k in var.required_tags :
+      contains(["owner", "cost-center", "data-classification", "compliance"], k)
+    ])
+    error_message = "required_tags may only contain owner, cost-center, data-classification, and compliance."
+  }
+}
+
+variable "mandatory_tags" {
+  type        = map(string)
+  default     = {}
+  description = "Cost-allocation tags (ownership-tracing evidence, C3). Must include every required_tags key."
+}

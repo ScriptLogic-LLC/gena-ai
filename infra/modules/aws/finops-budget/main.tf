@@ -48,6 +48,10 @@ resource "aws_budgets_budget" "monthly" {
       condition     = length(var.alert_sns_topic_arns) > 0 || length(var.alert_email_addresses) > 0
       error_message = "A budget must route alerts somewhere (SNS topic ARN or email address)."
     }
+    precondition {
+      condition     = alltrue([for k in var.required_tags : contains(keys(var.mandatory_tags), k)])
+      error_message = "mandatory_tags must include every required_tags key (C3 cost-allocation contract)."
+    }
   }
 
   tags = merge(var.mandatory_tags, { purpose = "finops-budget" })

@@ -38,8 +38,11 @@ terraform {
 }
 
 inputs = {
-  org                   = local.common.org
-  env                   = local.env
-  subscription_id       = local.cfg.subscription_id
+  org             = local.common.org
+  env             = local.env
+  subscription_id = local.cfg.subscription_id
   # alert_email_addresses = ["team@example.com"]  # uncomment and replace with real addresses
+  alert_email_addresses = compact(split(",", get_env("TG_AZURE_BUDGET_ALERT_EMAILS", "cloudteam@example.com")))
+  mandatory_tags        = local.common.mandatory_tags
+
 }

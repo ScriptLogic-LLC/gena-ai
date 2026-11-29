@@ -45,6 +45,19 @@ variable "alert_message" {
   description = "Alert-rule message body."
 }
 
+variable "required_tags" {
+  type        = list(string)
+  default     = ["owner", "cost-center", "data-classification", "compliance"]
+  description = "Tag keys that must be present in freeform_tags (same four keys as root.hcl)."
+  validation {
+    condition = alltrue([
+      for k in var.required_tags :
+      contains(["owner", "cost-center", "data-classification", "compliance"], k)
+    ])
+    error_message = "required_tags may only contain owner, cost-center, data-classification, and compliance."
+  }
+}
+
 variable "freeform_tags" {
   type        = map(string)
   default     = {}

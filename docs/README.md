@@ -264,6 +264,20 @@ registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `Bu
 
 ---
 
+## 8.1. C3 — right-size + ownership tagging (FinOps closure)
+
+| Item | Where | What landed |
+|---|---|---|
+| `required_tags` formalized | `infra/modules/aws/finops-budget`, `aws/resource-scheduler`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget` | `list(string)` allow-listed to the four root mandatory tags (`owner`, `cost-center`, `data-classification`, `compliance`) |
+| Fail-closed tags | same modules | `missing-cost-tags`/`missing-cost-labels` adversarial fixtures — planning fails unless every `required_tags` key is present in `mandatory_tags`/`mandatory_labels`/`freeform_tags` |
+| Provider tag truth | same modules | AWS budget (`aws_budgets_budget` `tags`), OCI (`oci_budget_budget` `freeform_tags`) are native; GCP `google_billing_budget` + Azure consumption budgets expose no resource tags/labels, so a validated evidence output (`cost_allocation_labels` / `cost_allocation_tags`) carries the ownership model — same honesty as root two-hat and `aws_budgets_budget_action` tradeoffs |
+| Leaves wired to root | `infra/envs/dev/aws/finops-budget`, `aws/resource-scheduler`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget` | `mandatory_tags = local.common.mandatory_tags` / `mandatory_labels = local.common.mandatory_tags` (GCP) / `freeform_tags = local.common.mandatory_tags` (OCI); Azure leaf also sets `alert_email_addresses` via `TG_AZURE_BUDGET_ALERT_EMAILS` |
+
+No new provider families — pure AWS/Azure/GCP/OCI extension of the existing FinOps (C1/C2).
+
+Remaining backlog beyond C3: F2/F3 (PagerDuty, Datadog), D2 (Wiz/Snyk packaging), G3 (Backblaze/Neon), H1 (AI governance), §8.5 git-ref pinning and §8.6 national-sovereign leaves.
+
+
 ## 9. Operating model → this-repo mapping
 
 | Operating concept | Lands here |

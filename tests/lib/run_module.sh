@@ -190,6 +190,10 @@ case "$CLOUD/$NAME" in
       module "u" { source = "../../infra/modules/aws/finops-budget"
         org = "acme" env = "dev" monthly_limit = 100
         alert_sns_topic_arns = [] alert_email_addresses = [] }'
+    fixture_fail_expected "missing-cost-tags" '
+      module "u" { source = "../../infra/modules/aws/finops-budget"
+        org = "acme" env = "dev" monthly_limit = 100
+        alert_email_addresses = ["team@example.com"] mandatory_tags = {} }'
     fixture_fail_expected "negative-limit" '
       module "u" { source = "../../infra/modules/aws/finops-budget"
         org = "acme" env = "dev" monthly_limit = -1
@@ -198,6 +202,25 @@ case "$CLOUD/$NAME" in
       module "u" { source = "../../infra/modules/aws/finops-budget"
         org = "acme" env = "dev" monthly_limit = 100 alert_threshold_percent = 101
         alert_email_addresses = ["team@example.com"] }'
+    ;;
+  gcp/billing-budget)
+    fixture_fail_expected "missing-cost-labels" '
+      module "u" { source = "../../infra/modules/gcp/billing-budget"
+        org = "acme" env = "dev" billing_account = "billing" mandatory_labels = {} }'
+    ;;
+  azure/cost-budget)
+    fixture_fail_expected "missing-cost-tags" '
+      module "u" { source = "../../infra/modules/azure/cost-budget"
+        org = "acme" env = "dev" subscription_id = "00000000-0000-0000-0000-000000000000"
+        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
+        mandatory_tags = {} }'
+    ;;
+  oci/budget)
+    fixture_fail_expected "missing-cost-tags" '
+      module "u" { source = "../../infra/modules/oci/budget"
+        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
+        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
+        freeform_tags = {} }'
     ;;
   aws/s3-public-access)
     fixture_fail_expected "empty-org" '

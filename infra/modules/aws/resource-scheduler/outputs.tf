@@ -14,3 +14,8 @@ output "autoscaling_group_names" {
   description = "Auto Scaling groups under schedule control."
   value       = var.autoscaling_group_names
 }
+
+output "cost_allocation_tags" {
+  description = "Validated cost-allocation tags (ownership-tracing evidence, C3)."
+  value       = var.mandatory_tags
+}

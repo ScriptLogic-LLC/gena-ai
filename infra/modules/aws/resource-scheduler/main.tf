@@ -11,6 +11,13 @@ resource "aws_autoscaling_schedule" "scale_down" {
   min_size               = var.scale_down_min
   max_size               = var.scale_down_max
   desired_capacity       = var.scale_down_desired
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for k in var.required_tags : contains(keys(var.mandatory_tags), k)])
+      error_message = "mandatory_tags must include every required_tags key (C3 cost-allocation contract)."
+    }
+  }
 }
 
 resource "aws_autoscaling_schedule" "scale_up" {

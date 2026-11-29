@@ -18,6 +18,10 @@ resource "oci_budget_budget" "monthly" {
       condition     = length(var.alert_email_addresses) > 0
       error_message = "A budget must route alerts somewhere (alert_email_addresses)."
     }
+    precondition {
+      condition     = alltrue([for k in var.required_tags : contains(keys(var.freeform_tags), k)])
+      error_message = "freeform_tags must include every required_tags key (C3 cost-allocation contract)."
+    }
   }
 }
 

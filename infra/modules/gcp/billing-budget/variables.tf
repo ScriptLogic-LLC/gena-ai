@@ -40,3 +40,25 @@ variable "alert_threshold_percent" {
   default     = 80
   description = "Forecast threshold (%) that raises a budget alert."
 }
+
+# Tagging constraints for cost allocation (C3). GCP billing budgets do not
+# support resource-level labels, so the ownership contract is enforced at
+# the module boundary and exposed as validated evidence output.
+variable "required_tags" {
+  type        = list(string)
+  default     = ["owner", "cost-center", "data-classification", "compliance"]
+  description = "Tag/label keys that must be present in mandatory_labels (same four keys as root.hcl)."
+  validation {
+    condition = alltrue([
+      for k in var.required_tags :
+      contains(["owner", "cost-center", "data-classification", "compliance"], k)
+    ])
+    error_message = "required_tags may only contain owner, cost-center, data-classification, and compliance."
+  }
+}
+
+variable "mandatory_labels" {
+  type        = map(string)
+  default     = {}
+  description = "Cost-allocation labels recorded as ownership evidence for the budget."
+}

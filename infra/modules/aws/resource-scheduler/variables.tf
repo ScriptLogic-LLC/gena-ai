@@ -66,6 +66,21 @@ variable "scale_up_desired" {
   description = "Desired capacity restored on hours."
 }
 
+# Tagging constraints for cost allocation (C3). Tags are the ownership-tracing
+# contract; values are validated at the boundary so untagged spend is rejected.
+variable "required_tags" {
+  type        = list(string)
+  default     = ["owner", "cost-center", "data-classification", "compliance"]
+  description = "Tag keys that must be present in mandatory_tags (same four keys as root.hcl)."
+  validation {
+    condition = alltrue([
+      for k in var.required_tags :
+      contains(["owner", "cost-center", "data-classification", "compliance"], k)
+    ])
+    error_message = "required_tags may only contain owner, cost-center, data-classification, and compliance."
+  }
+}
+
 variable "mandatory_tags" {
   type        = map(string)
   default     = {}

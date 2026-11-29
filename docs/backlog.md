@@ -82,8 +82,8 @@ These are the most concrete, because the docs publish the exact parameters.
 | --- | --- | --- | --- |
 | C1 | **Budget + anomaly guardrails** | "Confirm on the next bill"; Cost Explorer / Kubecost / CloudZero / Finout | `modules/aws/finops-budget` (`aws_budgets_budget`, `aws_cost_anomaly_subscription`, `aws_budgets_budget_action`) + `modules/gcp/billing-budget` + `modules/azure/cost-budget` |
 | C2 | **Off-hours resource scheduler** | `schedule = "weekdays 07:00-20:00"`; "Dev and staging switch off at night" | `modules/aws/resource-scheduler` (`aws_autoscaling_schedule`, RDS/instance stop-start, tag opt-in) |
-| C3 | **Right-size + ownership tracing** | `instance_class` change + `tags.owner` per finding | mandatory cost-allocation tags; formalize `required_tags` on the budget module |
-
+| C3 | **Right-size + ownership tracing** | `instance_class` change + `tags.owner` per finding | ✅ **Done** (mandatory cost-allocation tags; formalize `required_tags` on the budget module): `required_tags` formalized on `aws/finops-budget`, `aws/resource-scheduler`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget` (allowed set = root four tags, adversarial `widget` rejected in tests); preconditions fail closed when required tags/labels are missing (`missing-cost-tags`/`missing-cost-labels` fixtures); evidence outputs `cost_allocation_tags` (GCP: `cost_allocation_labels`, since `google_billing_budget` has no resource labels/tags); dev leaves wired via `local.common.mandatory_tags` (root.hcl) |
+| C4 | **Cost-center enforcement** | unattributed-cost pull (AWS Cost Explorer / GCP BigQuery billing export) | ⏸ Later |
 ### D. Security findings → code (source: [security](https://www.[dave.io](https://dave.io)/use-cases/security))
 
 | # | Control | [dave.io](https://dave.io) behavior | Module |

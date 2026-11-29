@@ -25,6 +25,13 @@ resource "azurerm_consumption_budget_subscription" "monthly" {
     operator       = "GreaterThan"
     contact_emails = var.alert_email_addresses
   }
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for k in var.required_tags : contains(keys(merge(var.mandatory_tags, { purpose = "cost-budget" })), k)])
+      error_message = "Cost-allocation tags must include every required_tags key."
+    }
+  }
 }
 
 resource "terraform_data" "guard" {
