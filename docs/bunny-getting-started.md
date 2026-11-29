@@ -42,6 +42,8 @@ resource "bunny_pullzone" "this" {
 
 ### CLI Integration
 
+> Full CLI reference: [cli.md](cli.md).
+
 #### Enable Bunny Controls
 ```bash
 # Enable Bunny module in CI

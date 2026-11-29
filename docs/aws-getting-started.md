@@ -29,3 +29,9 @@ AWS Getting Started for Controls-as-Code engine.
    ```bash
    aws sts get-caller-identity
    ```
+
+## Next steps
+
+- Modules: see [README.md](README.md) (§3 "Modules") for the AWS controls.
+- Enable/disable modules with the [`gena` CLI](cli.md): `gena modules list`, `gena modules enable aws/scp-deny-baseline`.
+- Production identities use OIDC (build.mdc §5.1), not long-lived IAM access keys.

@@ -54,7 +54,7 @@ adds the *domain-specific* controls.
 
 > **Implemented this pass (see `infra/`):** A1 `aws/permissions-boundary` · A2 `aws/identity-oidc` elevated role (off by default) · A6 `github/repo-guardrails` · B1 drift gates (`.github/workflows/drift-scan.yml` + `.gitlab/ci/drift-scan.yml`, hourly `plan -detailed-exitcode -refresh-only`) · B2 `aws/cloudtrail-org` · C1 `aws/finops-budget` + `gcp/billing-budget` + `azure/cost-budget` · C2 `aws/resource-scheduler`. All `fmt`/`validate`/`validate-inputs` clean.
 >
-> Landed since the research pass: dual-provider CI (`TG_CI_PROVIDER`, `.github/` + `.gitlab/ci/` mirrors), locked-plan artifact handoff (GitHub upload/download, GitLab `needs:`), and the `tests/` module suite (docs `README.md` §10).
+> Landed since the research pass: dual-provider CI (`TG_CI_PROVIDER`, `.github/` + `.gitlab/ci/` mirrors), locked-plan artifact handoff (GitHub upload/download, GitLab `needs:`), the `tests/` module suite (docs `README.md` §10), the `gena` CLI (docs `cli.md`), and OCI parity modules `oci/identity-dynamic-group` · `oci/budget` · `oci/cloud-guard-baseline` (dev + `oci-gov` leaves).
 
 ### A. Identity & least-privilege (source: integration docs)
 

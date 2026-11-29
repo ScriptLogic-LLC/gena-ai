@@ -82,7 +82,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 ## Judge Details
 
 ### tflint (GATING)
-- **What it does**: Runs `tflint init` + `--module` against all 14 validated modules
+- **What it does**: Runs `tflint init` + `--module` against all 17 validated modules
 - **Fails the pipeline** on any error
 - **Uses**: `.tflint.hcl` (preset = recommended + cloud rulesets)
 - **Why it matters**: Catches formatting, deprecation, and provider-misuse errors before they reach Checkov or the runner
@@ -92,7 +92,7 @@ TG_JUDGE_TERRATEST=true  # requires AWS dev account
 - **Scans**: `-d /tf/infra/modules` every module directory
 - **No `--soft-fail`**: unlisted findings block the merge
 - **8 intentional skips**: live in `.checkov.yml skip-check` with written reasons
-- **Why it matters**: The calibrated security gate; 44 passed / 0 failed as of BASELINED 2026-11-26
+- **Why it matters**: The calibrated security gate; 48 passed / 0 failed as of BASELINED 2026-11-26
 
 ### Trivy (ADVISORY)
 - **What it runs**: `aquasec/trivy-action` against `./infra/modules`

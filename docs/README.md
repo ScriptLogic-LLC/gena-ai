@@ -72,8 +72,10 @@ A **control** is any cloud-native authorization/governance object codified in HC
 │   (gated by vars.TG_CI_PROVIDER — see "CI entry points" below)
 ├── .gitlab/ci/                      # GitLab side: plan-apply.yml + drift-scan.yml + defaults.yml
 │   (mirrors the GitHub workflows; gated by $TG_CI_PROVIDER — same section)
+├── cmd/gena/                        # gena CLI (module/leaf registry) — see docs/cli.md
 ├── docs/
 │   ├── README.md                    # this file
+│   ├── cli.md                       # gena CLI reference
 │   └── backlog.md                   # control research → module roadmap
 └── infra/                           # the runnable platform
     ├── root.hcl                     # org conventions · per-cloud variables (incl. TG_CI_PROVIDER) ·
@@ -102,18 +104,21 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
 | Azure subscription budget | `modules/azure/cost-budget` | ✅ validated |
 | Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
+| Keyless read/write identity split | `modules/oci/identity-dynamic-group` | ✅ validated |
+| Tenancy monthly budget | `modules/oci/budget` | ✅ validated |
+| Cloud Guard detective baseline | `modules/oci/cloud-guard-baseline` | ✅ validated |
 | Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
 | Branch protection + secret scanning | `modules/github/repo-guardrails` | ✅ validated |
 | RAM deny baseline | `modules/alicloud/ram-baseline` | ⚠️ reference implementation |
 | CAM deny baseline | `modules/tencentcloud/cam-baseline` | ⚠️ reference implementation |
 | Pull-zone controls | `modules/bunny/pullzone-controls` | ⚠️ reference implementation |
 
-### Environments — leaf configs (21)
+### Environments — leaf configs (27)
 
 `infra/envs/<env>/<cloud>/<control>/terragrunt.hcl` — one per (environment, cloud, control):
 
-- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler), `gcp` (org-policy-baseline, billing-budget), `azure` (policy-baseline, cost-budget), `oci`, `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
-- **prod**: `aws` (cloudtrail-org), `aws-gov`, `azure-gov`, `oci-gov`
+- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler), `gcp` (org-policy-baseline, billing-budget), `azure` (policy-baseline, cost-budget), `oci` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline), `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
+- **prod**: `aws` (cloudtrail-org), `aws-gov`, `azure-gov`, `oci-gov` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline)
 - **accounts**: `aws/111122223333` (identity bootstrap example)
 
 ### CI entry points (provider-selected)
@@ -209,12 +214,12 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | Check | Result |
 | --- | --- |
 | `terraform fmt --check` (all modules) | ✅ clean |
-| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci, cloudflare, github; §6.3) | ✅ all pass |
+| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci ×4, cloudflare, github; §6.3) | ✅ all pass |
 | `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
-| `terragrunt validate-inputs` (all leaves, 21/21) | ✅ all pass |
-| `tests/` (contract suite, §10) | ✅ 17/17 modules pass |
+| `terragrunt validate-inputs` (all leaves, 27/27) | ✅ all pass |
+| `tests/` (contract suite, §10) | ✅ 20/20 modules pass |
 | Permission-kernel & audit hook behavior | ✅ tested (destroy / planless-apply blocked; saved-plan apply allowed) |
 
 Two provider-schema details were learned the hard way and are now pinned in the build:
@@ -261,23 +266,31 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 
 ## 10. Test suite (`tests/` — bash module checks)
 
-A bash suite validates all validated modules. It is the `opa test` stand-in until `terraform test` fixtures land (see §8.3). Each module has `tests/module/<name>/test_all.sh` performing six checks:
+A bash suite validates every module. It is the `opa test` stand-in until `terraform test`
+fixtures land (see §8.3). Each module has a `tests/module/<cloud>-<name>.sh` wrapper; the
+wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract.
 
 ### Test Structure
-- **12 modules tested** (aws/identity-oidc, aws/permissions-boundary, aws/cloudtrail-org, aws/finops-budget, aws/resource-scheduler, aws/scp-deny-baseline, aws/s3-public-access, gcp/billing-budget, azure/cost-budget, oci/identity-baseline, cloudflare/access-baseline, github/repo-guardrails)
-- **6 checks per module** (terraform init, terraform validate, terraform fmt -check, outputs.tf existence, variables.tf existence, main.tf resources)
-- **Total: ~72 modular tests** + 28 additional edge-case tests = 100+
+- **20 modules tested** — the 17 version-pinned ("validated") modules plus the 3 reference-only
+  modules (`alicloud/ram-baseline`, `bunny/pullzone-controls`, `tencentcloud/cam-baseline`),
+  which assert the `CONTRACT: reference-only` marker and skip `init`/`validate`.
+- **~12 PASS/FAIL gates per module** (canonical files · `terraform fmt` · `init`+`validate` or
+  reference-only assertion · provider pin · committed `.terraform.lock.hcl` · typed & validated
+  variables · precondition/`lifecycle` guards · spec/compliance linkage).
+- Each check is an independent gate: the suite prints `PASS`/`FAIL` per check, so a failure
+  localizes to the exact module and phase instead of a blanket red build.
 
 ### Test Scripts
-Each module resides in `tests/module/<name>/test_all.sh` and performs:
-1. `terraform init -input=false -backend=false` — verifies provider downloads + lock-file creation.
-2. `terraform validate -no-color` — confirms HCL schema correctness.
-3. `terraform fmt -check` — ensures code formatting compliance.
-4. `outputs.tf` existence + output count — verifies evidence outputs are present.
-5. `variables.tf` existence — verifies variable schema definitions.
-6. `main.tf` resource count — confirms at least one control resource is defined.
-
-Each check is an independent gate: the suite prints `PASS`/`FAIL` per check, so a failure localizes to the exact module and phase instead of a blanket red build.
+`tests/module/<cloud>-<name>.sh` delegates to `tests/lib/run_module.sh <cloud> <name>`, which:
+1. Requires the canonical files (`main.tf`, `variables.tf`, `versions.tf`, `README.md`).
+2. Runs `terraform fmt -check -diff`.
+3. Runs `terraform init -input=false -backend=false` + `terraform validate -no-color`
+   (reference-only modules assert their `versions.tf` marker instead and skip `init`).
+4. Requires a pinned provider `source` + `version` (reference-only asserts the unpinned marker).
+5. Requires a committed `.terraform.lock.hcl` wherever a version is pinned.
+6. Requires every variable to have a `type` (+ `description`); env vars carry `validation {}`.
+7. Requires `precondition`/`lifecycle` guards.
+8. Requires the README to cite the spec + compliance mapping.
 
 ### Running the Suite
 ```bash
@@ -289,7 +302,7 @@ cd tests && bash run_all.sh
 
 ```
 === Controls-as-Code Test Suite ===
-Testing 12 modules
+Testing 17 modules
 
 --- Testing module: identity-oidc ---
    PASS: init
@@ -315,14 +328,16 @@ When a check fails:
 3. Re-run `bash tests/run_all.sh` to confirm the fix
 4. The test suite serves as a regression guard for all future changes
 
-### Adding new checks
-To add a new test for a module:
-1. Create `tests/module/<name>/<test_name>.sh` (`set -e`, run the check, print `PASS`/`FAIL`).
-2. Register it in the `tests/run_all.sh` sweep (this section is the living index of what the suite checks).
+### Adding a module to the suite
+1. Create `tests/module/<cloud>-<name>.sh` (a `#!/usr/bin/env bash` wrapper that
+   `exec`es `"$(dirname "${BASH_SOURCE[0]}")/../lib/run_module.sh" "<cloud>" "<name>"`).
+2. `tests/run_all.sh` auto-sweeps `tests/module/*.sh` — no manual registration.
+
+To add an extra check, extend `tests/lib/run_module.sh`.
 
 ### What is covered (and what is not)
 
-Current validated-module inventory (14 modules + 3 reference-only = 17 `main.tf`).
+Current validated-module inventory (17 modules + 3 reference-only = 20 `main.tf`).
 Advisory judges run at plan stage on both CIs (Checkov executes if present —
 soft-fail only; Infracost documents its skip until a credentialed read-only
 estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
@@ -339,5 +354,8 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | billing-budget | ✅ | ✅ | ✅ | budget ID/display name | org/env, billing account, limits | billing budget |
 | cost-budget | ✅ | ✅ | ✅ | budget ID/name | org/env, subscription, dates/emails | consumption budget |
 | identity-baseline | ✅ | ✅ | ✅ | policy output | org/env, compartment/policy vars | compartment + identity policy |
+| identity-dynamic-group | ✅ | ✅ | ✅ | read/write group+policy OCIDs | org/env, matching rules, opt-in elevated, scoped write | dynamic groups + least-privilege policies |
+| budget | ✅ | ✅ | ✅ | budget ID/name | org/env, limit, alert %, emails | budget + forecast/actual alerts |
+| cloud-guard-baseline | ✅ | ✅ | ✅ | config + target OCIDs | org/env, reporting region, recipes | Cloud Guard config + target |
 | access-baseline | ✅ | ✅ | ✅ | policy outputs | org/env, zone/rule vars | access policy + ruleset |
 | repo-guardrails | ✅ | ✅ | ✅ | repo + branch-protection outputs | `repositories`, branch/reviews, scanning flags | repo settings + `branch_protection_v3` |

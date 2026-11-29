@@ -22,6 +22,6 @@ Naming/sovereign qualifiers (build.mdc §8): `aws-gov`, `azure-gov`, `oci-gov` f
 partition/realm variants; `github` under `dev/` is the SCM/CI surface (repo guardrails),
 not a cloud.
 
-Current inventory: 20 leaves + 1 account bootstrap = **21** configs (`envs/dev` ×17,
-`envs/prod` ×3, `accounts` ×1). The `prod` split is deliberate: commercial `aws`
+Current inventory: 26 leaves + 1 account bootstrap = **27** configs (`envs/dev` ×20,
+`envs/prod` ×6, `accounts` ×1). The `prod` split is deliberate: commercial `aws`
 (org-trail audit) vs the `*-gov` sovereignty set.
