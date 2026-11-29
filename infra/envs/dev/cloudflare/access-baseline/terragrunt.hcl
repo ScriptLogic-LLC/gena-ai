@@ -10,8 +10,19 @@ locals {
   env    = "dev"
 }
 
-# Configure your state backend (edge config is global; state can live in any
-# cloud bucket). No first-class Terragrunt backend for Cloudflare.
+remote_state {
+  backend = "gcs"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    # BYOC state: a GCS bucket for the global edge config (Cloudflare has no region).
+    bucket = get_env("TG_STATE_BUCKET", "acme-tfstate")
+    prefix = path_relative_to_include()
+  }
+}
+
 generate "provider" {
   path      = "provider.tf"
   if_exists = "overwrite_terragrunt"

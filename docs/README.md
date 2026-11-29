@@ -246,7 +246,7 @@ registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `Bu
 ## 8. Next steps
 
 1. ✅ Pin + validate the **Bunny provider source** — resolved to `BunnyWay/bunnynet` `~> 0.20` (the registry carries no `BunnyWay/*` under the old repo name) — and the **Alibaba / Tencent versions** (`aliyun/alicloud` `~> 1.0`, `tencentcloudstack/tencentcloud` `~> 1.0`). Lockfiles committed, `init`/`validate` clean; all 20 modules are now validated.
-2. Add `remote_state` backends for the OCI (`oci*`), Cloudflare, and Bunny leaves — no backend by design today (each leaf says why); promoted clouds need one.
+2. ✅ Add `remote_state` backends for the **OCI**, **Cloudflare**, and **Bunny** leaves — OCI uses an S3-compatible Object Storage backend (`s3`), Cloudflare/Bunny use `gcs` (global edge, no region). Provision the buckets + per-cloud credentials before `plan`/`apply` (the backend config itself is scaffolded).
 3. ~~Wire the planned `plan`-stage judges~~ — ✅ Checkov gates both CIs (pinned image, `--config-file`, no soft-fail; 8 intentional skips + 1 code fix, `reports/` SARIF+console artifacts). Remaining: credentialed read-only estimate env for Infracost, then `.checkov.baseline` calibration is *replaced by* the in-file skip registry — new findings block merge unless added with a reason.
 4. `git init` and commit.
 5. Point leaves at tagged git refs (`terraform { source = "git::…?ref=vX.Y.Z" }`) instead of local module paths.

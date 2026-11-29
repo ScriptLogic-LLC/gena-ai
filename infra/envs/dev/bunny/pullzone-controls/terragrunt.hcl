@@ -10,7 +10,19 @@ locals {
   env    = "dev"
 }
 
-# Configure your state backend; Bunny is global config.
+remote_state {
+  backend = "gcs"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    # BYOC state: a GCS bucket for the global edge config (Bunny has no region).
+    bucket = get_env("TG_STATE_BUCKET", "acme-tfstate")
+    prefix = path_relative_to_include()
+  }
+}
+
 generate "provider" {
   path      = "provider.tf"
   if_exists = "overwrite_terragrunt"

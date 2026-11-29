@@ -10,7 +10,26 @@ locals {
   env    = "prod"
 }
 
-# Configure your gov-realm state backend (no first-class Terragrunt backend).
+remote_state {
+  backend = "s3"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    # BYOC state: an S3-compatible Object Storage bucket (OCI Object Storage / R2 /
+    # Bunny Storage). Provision the bucket and set TG_STATE_BUCKET / TG_STATE_ENDPOINT.
+    bucket                      = get_env("TG_STATE_BUCKET", "acme-tfstate")
+    key                         = "${path_relative_to_include()}/terraform.tfstate"
+    endpoint                    = get_env("TG_STATE_ENDPOINT", "")
+    region                      = local.cfg.region
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_metadata_api_check     = true
+    force_path_style            = true
+  }
+}
+
 generate "provider" {
   path      = "provider.tf"
   if_exists = "overwrite_terragrunt"
