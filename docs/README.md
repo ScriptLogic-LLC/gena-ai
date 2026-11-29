@@ -17,10 +17,10 @@ The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) ar
 | 5 | Azure Government | `azurerm` (`environment = "usgovernment"`) | `*.usgovcloudapi.net` |
 | 6 | Oracle Cloud (OCI) | `oracle/oci` | compartments + policies |
 | 7 | Oracle GovCloud | `oracle/oci` | gov realm |
-| 8 | Alibaba Cloud | `aliyun/alicloud` | RAM + Resource Directory — ⚠️ reference-only, version unpinned |
-| 9 | Tencent Cloud | `tencentcloudstack/tencentcloud` | CAM + Organization — ⚠️ reference-only, version unpinned |
+| 8 | Alibaba Cloud | `aliyun/alicloud` | RAM + Resource Directory |
+| 9 | Tencent Cloud | `tencentcloudstack/tencentcloud` | CAM + Organization |
 | 10 | Cloudflare | `cloudflare/cloudflare` | Zero Trust / edge |
-| 11 | Bunny.net | `BunnyWay/terraform-provider-bunny` | edge rules — ⚠️ reference-only, version unpinned |
+| 11 | Bunny.net | `BunnyWay/bunnynet` | edge rules |
 | — | GitHub (SCM surface, not a cloud) | `integrations/github` | repo guardrails — validated |
 
 The controlling specification lives in [`.cline/rules/build.mdc`](../.cline/rules/build.mdc); the runnable implementation lives under [`infra/`](../infra).
@@ -109,9 +109,9 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | Cloud Guard detective baseline | `modules/oci/cloud-guard-baseline` | ✅ validated |
 | Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
 | Branch protection + secret scanning | `modules/github/repo-guardrails` | ✅ validated |
-| RAM deny baseline | `modules/alicloud/ram-baseline` | ⚠️ reference implementation |
-| CAM deny baseline | `modules/tencentcloud/cam-baseline` | ⚠️ reference implementation |
-| Pull-zone controls | `modules/bunny/pullzone-controls` | ⚠️ reference implementation |
+| RAM deny baseline | `modules/alicloud/ram-baseline` | ✅ validated |
+| CAM deny baseline | `modules/tencentcloud/cam-baseline` | ✅ validated |
+| Pull-zone controls | `modules/bunny/pullzone-controls` | ✅ validated |
 
 ### Environments — leaf configs (27)
 
@@ -214,7 +214,7 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | Check | Result |
 | --- | --- |
 | `terraform fmt --check` (all modules) | ✅ clean |
-| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci ×4, cloudflare, github; §6.3) | ✅ all pass |
+| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci ×4, alicloud, tencentcloud, bunny, cloudflare, github — all 20 modules) | ✅ all pass |
 | `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
@@ -231,13 +231,17 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 - No live `terraform apply` / `plan` against real clouds (requires credentials + a remote state backend).
 - Static-analysis and cost judges: **Checkov GATES both pipelines** (pinned `bridgecrew/checkov@sha256:68da…`, `--config-file`, no soft-fail; 8 intentional skips with written reasons in `.checkov.yml`). `tflint` + `infracost` remain planned — Infracost is documented-skipped until a credentialed-but-read-only estimate environment exists.
 
-## 7. Reference-only modules (verify before apply)
+## 7. Provider pinning (all modules validated)
 
-`modules/alicloud/ram-baseline`, `modules/tencentcloud/cam-baseline`, and `modules/bunny/pullzone-controls` are **reference implementations**: their provider `source` is pinned but `version` is intentionally left unset, and they were not `terraform init`/`validate`d here — pin a version and validate against the provider docs before promoting to production (each `versions.tf` carries an explicit note). None of the three ships a `.terraform.lock.hcl` for that reason.
+All 20 modules pin a provider `source` + `version` and ship a committed `.terraform.lock.hcl`
+(build.mdc §7.3). The former reference-only trio was promoted this pass: `alicloud/ram-baseline`
+(`aliyun/alicloud` `~> 1.0` → 1.294.0), `tencentcloud/cam-baseline` (`tencentcloudstack/tencentcloud`
+`~> 1.0` → 1.83.46), and `bunny/pullzone-controls` (`BunnyWay/bunnynet` `~> 0.20` → 0.20.3 — the
+registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `BunnyWay/bunnynet`).
 
 ## 8. Next steps
 
-1. Pin + validate the **Bunny provider source** (registry carries no usable `BunnyWay/*` address — the one open registry question in the tree), then the Alibaba / Tencent **versions** (they init today; policy-level promotion still needs version pins + lockfile refresh). All three stay reference-only until then.
+1. ✅ Pin + validate the **Bunny provider source** — resolved to `BunnyWay/bunnynet` `~> 0.20` (the registry carries no `BunnyWay/*` under the old repo name) — and the **Alibaba / Tencent versions** (`aliyun/alicloud` `~> 1.0`, `tencentcloudstack/tencentcloud` `~> 1.0`). Lockfiles committed, `init`/`validate` clean; all 20 modules are now validated.
 2. Add `remote_state` backends for the OCI (`oci*`), Cloudflare, and Bunny leaves — no backend by design today (each leaf says why); promoted clouds need one.
 3. ~~Wire the planned `plan`-stage judges~~ — ✅ Checkov gates both CIs (pinned image, `--config-file`, no soft-fail; 8 intentional skips + 1 code fix, `reports/` SARIF+console artifacts). Remaining: credentialed read-only estimate env for Infracost, then `.checkov.baseline` calibration is *replaced by* the in-file skip registry — new findings block merge unless added with a reason.
 4. `git init` and commit.
@@ -271,9 +275,9 @@ fixtures land (see §8.3). Each module has a `tests/module/<cloud>-<name>.sh` wr
 wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract.
 
 ### Test Structure
-- **20 modules tested** — the 17 version-pinned ("validated") modules plus the 3 reference-only
-  modules (`alicloud/ram-baseline`, `bunny/pullzone-controls`, `tencentcloud/cam-baseline`),
-  which assert the `CONTRACT: reference-only` marker and skip `init`/`validate`.
+- **20 modules tested** — every module is now version-pinned ("validated"); the former
+  reference-only trio (`alicloud/ram-baseline`, `tencentcloud/cam-baseline`,
+  `bunny/pullzone-controls`) was promoted this pass.
 - **~12 PASS/FAIL gates per module** (canonical files · `terraform fmt` · `init`+`validate` or
   reference-only assertion · provider pin · committed `.terraform.lock.hcl` · typed & validated
   variables · precondition/`lifecycle` guards · spec/compliance linkage).
@@ -337,7 +341,7 @@ To add an extra check, extend `tests/lib/run_module.sh`.
 
 ### What is covered (and what is not)
 
-Current validated-module inventory (17 modules + 3 reference-only = 20 `main.tf`).
+Current validated-module inventory: 20 modules, all version-pinned and validated.
 Advisory judges run at plan stage on both CIs (Checkov executes if present —
 soft-fail only; Infracost documents its skip until a credentialed read-only
 estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
@@ -359,3 +363,6 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | cloud-guard-baseline | ✅ | ✅ | ✅ | config + target OCIDs | org/env, reporting region, recipes | Cloud Guard config + target |
 | access-baseline | ✅ | ✅ | ✅ | policy outputs | org/env, zone/rule vars | access policy + ruleset |
 | repo-guardrails | ✅ | ✅ | ✅ | repo + branch-protection outputs | `repositories`, branch/reviews, scanning flags | repo settings + `branch_protection_v3` |
+| ram-baseline | ✅ | ✅ | ✅ | policy ID | org/env | RAM deny policy |
+| cam-baseline | ✅ | ✅ | ✅ | policy ID | org/env | CAM deny policy |
+| pullzone-controls | ✅ | ✅ | ✅ | pull zone ID | org/env, origin_url | pull zone + origin + routing |

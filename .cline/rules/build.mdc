@@ -130,7 +130,7 @@ Rules for authoring controls per provider: the provider source to pin, the nativ
 - **Edge security defaults:** `cloudflare_zone_settings_override` (always SSL, TLS >= 1.2, HSTS), `cloudflare_teams_rule` (gateway DNS/HTTP egress), `cloudflare_tunnel` (no public ingress).
 - **Least-privilege tokens:** `cloudflare_api_token` scoped per-zone; never the global API key.
 
-### 3.11 Bunny.net (`BunnyWay/terraform-provider-bunny`)
+### 3.11 Bunny.net (`BunnyWay/bunnynet`)
 - **Edge/security config = the control surface.** `bunny_pullzone` with edge-rule blocks (allow/deny, hotlink protection, referrer/UA allowlists, token auth, perma-cache), `bunny_storage_zone`, origin-shield controls.
 - **Network controls:** IP allow/deny at the edge rule to fail-closed public exposure; WAF/rate-limit where available.
 - No IAM policy engine here — treat each edge rule as an explicit "deny unless allowed" control; drive via a `data`-sourced allowlist in `tfvars` so policy stays decoupled. Pin the provider by explicit `source` (community/verified registry provider).
@@ -149,7 +149,7 @@ Rules for authoring controls per provider: the provider source to pin, the nativ
 | Alibaba | aliyun/alicloud | control policy + Config | RAM | ActionTrail |
 | Tencent | tencentcloudstack/tencentcloud | CAM + Organization | CAM | CloudAudit |
 | Cloudflare | cloudflare/cloudflare | Access deny + ruleset | scoped tokens | Audit Logs |
-| Bunny | BunnyWay/…/bunny | edge rules (deny-default) | scoped tokens | — |
+| Bunny | BunnyWay/bunnynet | edge rules (deny-default) | scoped tokens | — |
 
 ## 4. Repository layout & Terragrunt architecture
 
@@ -175,7 +175,7 @@ infra/
 
 **Rules (ownership, stated once — this replaces any older root.hcl-owns-backend wording):**
 - **Root `root.hcl` owns everything shared _except_ backends**: `generate "provider"` blocks that render a pinned provider config, `locals` for conventions (tags, naming, `TG_CI_PROVIDER`), and the permission-kernel + plan-checksum hooks. Backend ownership is per-leaf: each `remote_state {}` lives in its leaf (S3/GCS/Az Storage), and the no-backend OCI/Cloudflare/Bunny leaves carry the reason in a comment.
-- **There is no `infra/providers/` directory.** Provider pinning lives in each module's `versions.tf` + committed `.terraform.lock.hcl` (absent only for the unpinned reference-only trio: alicloud, tencentcloud, bunny).
+- **There is no `infra/providers/` directory.** Provider pinning lives in each module's `versions.tf` + committed `.terraform.lock.hcl` (every module ships one — the former reference-only trio `alicloud`, `tencentcloud`, `bunny` was pinned this pass).
 - **Children use `include "root"`**, contribute `remote_state` + `generate "provider"` + `terraform { source }` + `inputs`, and must never re-declare root-owned locals/hooks.
 - **`dependency`** orders cross-cloud controls (e.g. create the OIDC identity providers *before* the roles they feed); the DAG is your concurrency model — `terragrunt run-all plan` parallelizes safely.
 - **`terraform { source }` is a local path today** (`../../../../modules/…`; one leaf keeps a commented `git::…?ref=` example). Promotion target: a **tagged git ref** (`?ref=vX.Y.Z`) — never a mutable branch — so a plan is reproducible (deterministic-gate requirement).

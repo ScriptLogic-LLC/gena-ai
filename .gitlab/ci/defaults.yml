@@ -59,6 +59,9 @@ default:
         tflint --config-file .tflint.hcl --module infra/modules/oci/identity-dynamic-group
         tflint --config-file .tflint.hcl --module infra/modules/oci/budget
         tflint --config-file .tflint.hcl --module infra/modules/oci/cloud-guard-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/alicloud/ram-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/tencentcloud/cam-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/bunny/pullzone-controls
         tflint --config-file .tflint.hcl --module infra/modules/cloudflare/access-baseline
         tflint --config-file .tflint.hcl --module infra/modules/github/repo-guardrails
         echo "tflint passed (lint judge clean)."

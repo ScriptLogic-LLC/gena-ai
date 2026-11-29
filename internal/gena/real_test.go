@@ -42,8 +42,9 @@ func TestRealRepoDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Kind != KindReference {
-		t.Errorf("bunny/pullzone-controls kind = %s, want reference", info.Kind)
+	// The former reference-only trio was promoted to validated (pinned + lockfile).
+	if info.Kind != KindValidated || !info.HasLockfile {
+		t.Errorf("bunny/pullzone-controls kind = %s lockfile=%v, want validated/true", info.Kind, info.HasLockfile)
 	}
 	if strings.Contains(info.Module.Dir, "internal/gena") {
 		t.Errorf("suspicious module dir %q", info.Module.Dir)

@@ -1,19 +1,21 @@
-# Bunny.net edge controls (build.mdc §3.11): deny-by-default is expressed as
-# edge-rule configuration on the pull zone.
-#
-# Reference-only — honest reason, kept in-code so the contract suite (tests/lib)
-# can assert it instead of failing init: the public registry carries no
-# `BunnyWay/*` provider at either plausible address. `BunnyWay/terraform-provider-bunny`
-# (the repo name) fails Terraform's type-name rule by retaining the
-# `terraform-provider-` prefix; the shortened `BunnyWay/bunny` is not published.
-# Until the canonical source is confirmed and `init` succeeds, keep the marker
-# comment in versions.tf and skip promotion to prod.
-resource "bunny_pullzone" "this" {
-  name       = "${var.org}-${var.env}"
-  origin_url = var.origin_url
+# Bunny.net edge controls (build.mdc §3.11). Bunny.net has no IAM policy engine —
+# controls are edge/access configuration (token auth, hotlink/referer allow-denies,
+# rate limits). This scaffold creates the pull zone with a URL origin; add edge-rule
+# blocks on top for your allowlists.
+resource "bunnynet_pullzone" "this" {
+  name = "${var.org}-${var.env}"
+
+  origin {
+    type = "OriginUrl"
+    url  = var.origin_url
+  }
+
+  routing {
+    tier = "Standard"
+  }
 }
 
 output "pullzone_id" {
   description = "Pull zone ID (evidence artifact)."
-  value       = bunny_pullzone.this.id
+  value       = bunnynet_pullzone.this.id
 }

@@ -15,8 +15,8 @@ generate "provider" {
   path      = "provider.tf"
   if_exists = "overwrite_terragrunt"
   contents  = <<-EOT
-    provider "bunny" {
-      # credentials via BUNNY_API_KEY
+    provider "bunnynet" {
+      # credentials via BUNNYNET_API_KEY (or api_key)
     }
   EOT
 }

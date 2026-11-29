@@ -100,6 +100,9 @@ jobs:
           tflint --config-file ../.tflint.hcl --module modules/oci/identity-dynamic-group
           tflint --config-file ../.tflint.hcl --module modules/oci/budget
           tflint --config-file ../.tflint.hcl --module modules/oci/cloud-guard-baseline
+          tflint --config-file ../.tflint.hcl --module modules/alicloud/ram-baseline
+          tflint --config-file ../.tflint.hcl --module modules/tencentcloud/cam-baseline
+          tflint --config-file ../.tflint.hcl --module modules/bunny/pullzone-controls
           tflint --config-file ../.tflint.hcl --module modules/cloudflare/access-baseline
           tflint --config-file ../.tflint.hcl --module modules/github/repo-guardrails
           echo "tflint passed (lint judge clean)." >> "$GITHUB_STEP_SUMMARY"

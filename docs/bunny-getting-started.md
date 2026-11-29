@@ -26,17 +26,31 @@ export TG_BUNNY_ACCESS_KEY="your-access-key"
 ```
 
 #### 3. Module Configuration
-The Bunny.net module is marked as `reference-only` in the current implementation. To use it:
+The Bunny.net module (`bunny/pullzone-controls`) pins the `BunnyWay/bunnynet` provider
+(`~> 0.20`); the canonical registry source is `BunnyWay/bunnynet`, not the old
+`BunnyWay/terraform-provider-bunny` repo name.
 
 ```bash
-# The Bunny module is reference-only until a valid provider is identified
-# Update versions.tf to pin a valid provider version
-# See: https://www.bunny.net/docs/api/
-
-# Manual configuration example:
-resource "bunny_pullzone" "this" {
-  name       = "test-pullzone"
+# Repository module:
+module "pullzone_controls" {
+  source     = "./modules/bunny/pullzone-controls"
+  org        = "acme"
+  env        = "dev"
   origin_url = "https://example.com"
+}
+
+# Or a raw resource (provider "bunnynet"):
+resource "bunnynet_pullzone" "this" {
+  name = "acme-dev"
+
+  origin {
+    type = "OriginUrl"
+    url  = "https://example.com"
+  }
+
+  routing {
+    tier = "Standard"
+  }
 }
 ```
 
