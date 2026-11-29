@@ -26,6 +26,23 @@ The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) ar
 
 The controlling specification lives in [`.cline/rules/build.mdc`](../.cline/rules/build.mdc); the runnable implementation lives under [`infra/`](../infra).
 
+### Architecture at a glance
+
+```mermaid
+flowchart LR
+    INTENT["Intent<br/>(.tfvars / Terragrunt inputs)"] --> ROOT["infra/root.hcl<br/>locals.clouds · mandatory_tags<br/>TG_CI_PROVIDER · hooks"]
+    ROOT --> MODULES["infra/modules/&lt;cloud&gt;/&lt;name&gt;<br/>34 validated modules<br/>(policy = HCL)"]
+    ROOT --> LEAVES["infra/envs/&lt;env&gt;/&lt;cloud&gt;/&lt;control&gt;/<br/>infra/accounts/**<br/>(41 leafs — scope)"]
+    ROOT --> POLICY["infra/policy-library/<cloud>/<br/>deny/allow JSON (data)"]
+    MODULES --> LEAVES
+    LEAVES -->|"terragrunt plan<br/>-out=tfplan.binary"| GATE{"Deterministic gate<br/>SHA-256 checksum"}
+    GATE -->|"approved plan only"| CLOUDS["11 cloud surfaces + GitHub SCM<br/>AWS · GovCloud · GCP · Azure · Azure Gov<br/>OCI · OCI Gov · Alibaba · Tencent<br/>Cloudflare · Bunny · Kubernetes"]
+    HOOKS[".cline/hooks/<br/>PreToolUse.sh (allowlist)<br/>PostToolUse.sh (JSONL audit)"] -.->|"allow / DENY before provider"| GATE
+    CLI["cmd/gena (gena CLI)<br/>modules · leafs list/status<br/>enable/disable"] -.->|"discovers + toggles"| MODULES
+    CLI -.->|"renames terragrunt.hcl(.disabled)"| LEAVES
+    TESTS["tests/ contract suite<br/>+ judges (tflint/Checkov …)"] -.->|"gates every module"| MODULES
+```
+
 ---
 
 ## 1. The idea — OPA/Rego benefits, expressed in HCL
@@ -150,6 +167,19 @@ One selector picks the whole CI side — GitHub Actions (default) or GitLab CI. 
 | GitHub Actions (default) | unset / `auto` / `github` | `.github/workflows/controls-plan-apply.yml` | `.github/workflows/drift-scan.yml` |
 | GitLab CI | `gitlab` | `.gitlab/ci/plan-apply.yml` | `.gitlab/ci/drift-scan.yml` |
 | neither | (anything else) | — all jobs skip / `never` | — |
+
+```mermaid
+flowchart TD
+    PR["Pull request / push to main<br/>or schedule (drift)"] --> SEL{"TG_CI_PROVIDER<br/>unset / auto / github ?"}
+    SEL -->|yes| GH["GitHub Actions<br/>.github/workflows/<br/>controls-plan-apply · drift-scan"]
+    SEL -->|gitlab| GL["GitLab CI<br/>.gitlab/ci/<br/>plan-apply · drift-scan · defaults"]
+    SEL -->|anything else| NONE["Both sides skip / never<br/>(fail closed — nothing hides)"]
+    GH --> STAGE1["Stage 1 · triage-readonly<br/>validate + judges + plan<br/>-out=tfplan.binary + SHA-256"]
+    GL --> STAGE1
+    STAGE1 --> HP["Human reviewer approves<br/>exact plan checksum"]
+    HP --> STAGE2["Stage 2 · production-infra<br/>JIT write identity (OIDC/WIF)<br/>apply tfplan.binary only<br/>+ PostToolUse JSONL audit"]
+    STAGE2 --> DRIFT["Drift loop: hourly<br/>plan -detailed-exitcode -refresh-only<br/>→ reconcile to code or revert"]
+```
 
 The GitLab pipelines share install/install-check templates in `.gitlab/ci/defaults.yml`. Set `TG_CI_PROVIDER=gitlab` as a CI/CD variable in the GitLab project (group-level works too) plus a masked `TG_GITLAB_API_TOKEN` if you want the plan-digest MR comment; GitHub reads the optional repo-level variable of the same name (`vars.TG_CI_PROVIDER`). GitHub maps the two stages to jobs with an `upload-artifact`/`download-artifact` handoff; GitLab carries the locked plan across `needs:` in both directions — same locked-plan guarantee.
 - `.cline/hooks/PreToolUse.sh` — blocks `destroy` / `import` / `force-unlock` / credential-exfil / metadata access, and gates `apply` behind a saved plan + `CONTROL_ALLOW_APPLY=1`.
@@ -370,6 +400,14 @@ Failed: 0
 (Counts vary as modules evolve — the suite reports what it ran, not what this page guessed.)
 
 ### Feedback loop
+
+```mermaid
+flowchart LR
+    RUN["bash tests/run_all.sh<br/>(auto-sweeps tests/module/*.sh)"] --> GATE{"~12 gates per module<br/>fmt · validate · pin · lockfile<br/>vars · preconditions · fixtures"}
+    GATE -->|"PASS"| KEEP["Regression guard<br/>for future changes"]
+    GATE -->|"FAIL — prints PASS/FAIL per check"| FIX["Fix module<br/>e.g. missing validation {}<br/>or resource schema"]
+    FIX --> RUN
+```
 
 When a check fails:
 1. The CI pipeline records which module/check failed

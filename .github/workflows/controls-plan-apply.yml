@@ -70,7 +70,27 @@ jobs:
         run: bash .cline/hooks/PreToolUse.sh plan
 
       - name: Permission kernel regression tests
-        run: bash tests/hooks/pre_tool_use_test.sh
+        run: |
+          bash tests/hooks/pre_tool_use_test.sh
+          bash tests/hooks/post_tool_use_test.sh
+
+      # ---- 1b. Existing test suites (GATING — always run, no cloud creds) ----
+      # `bash tests/run_all.sh` is the module contract suite (tests/lib/run_module.sh
+      # gates: fmt/validate/pin/lockfile/vars/preconditions/adversarial fixtures);
+      # `go test ./...` covers the gena CLI (internal/gena). Both are hermetic:
+      # terraform init runs -backend=false and Go is stdlib-only, so neither needs
+      # cloud credentials or a state backend. A failure here blocks the plan stage.
+      - name: Go CLI tests
+        uses: actions/setup-go@v5
+        with: { go-version: "1.26.1" }
+
+      - name: gena CLI tests (go test)
+        run: go test ./...
+
+      - name: Module contract suite (tests/run_all.sh)
+        run: |
+          bash tests/run_all.sh 2>&1 | tee reports/contract-suite.out
+          echo "contract suite passed (see reports/contract-suite.out)" >> "$GITHUB_STEP_SUMMARY"
 
       # ---- 2. Core validation (always runs) ----
       - name: Validate + fmt all controls
@@ -190,6 +210,7 @@ jobs:
           path: |
             reports/checkov.out
             reports/results.sarif
+            reports/contract-suite.out
             trivy-results.sarif
           retention-days: 7
           if-no-files-found: ignore

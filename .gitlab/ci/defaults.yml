@@ -14,8 +14,15 @@ default:
     - unzip -o -q /tmp/terraform.zip -d /usr/local/bin && terraform --version
     - curl -sSL -o /usr/local/bin/terragrunt "https://github.com/gruntwork-io/terragrunt/releases/download/v0.75.10/terragrunt_linux_amd64"
     - chmod +x /usr/local/bin/terragrunt && terragrunt --version
+    # Go toolchain for the gena CLI tests (go.mod pins go 1.26.1; stdlib-only, hermetic).
+    - curl -sSL -o /tmp/go.tar.gz "https://go.dev/dl/go1.26.1.linux-amd64.tar.gz"
+    - rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tar.gz && export PATH="/usr/local/go/bin:$PATH" && go version
     - bash .cline/hooks/PreToolUse.sh plan
     - bash tests/hooks/pre_tool_use_test.sh
+    - bash tests/hooks/post_tool_use_test.sh
+    # Existing test suites (GATING — always run, no cloud creds; see plan job).
+    - export PATH="/usr/local/go/bin:$PATH" && go test ./...
+    - mkdir -p reports && bash tests/run_all.sh 2>&1 | tee reports/contract-suite.out
 
 .ci-rules-no-approval:
   rules:
@@ -117,6 +124,7 @@ default:
     paths:
       - reports/checkov.out
       - reports/results.sarif
+      - reports/contract-suite.out
       - trivy-results.sarif
       - semgrep-results.sarif
       - reports/conftest.out
