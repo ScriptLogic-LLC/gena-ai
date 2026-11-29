@@ -1,0 +1,142 @@
+# Control Backlog — [dave.io](https://dave.io) research
+
+A prioritized list of **additional controls** to add to the multi-cloud Controls-as-Code
+engine, each traced to its [dave.io](https://dave.io) source and mapped to a Terraform/Terragrunt module that
+fits the existing `infra/` layout (root `root.hcl`, `modules/<cloud>/<name>`, leaves under
+`envs/{dev,prod}`). Sources for each item are cited in the tables below.
+
+> Ground rule reminder (`.cline/rules/build.mdc`): *if a control cannot be expressed as a
+> declarative HCL resource with a reviewed plan, it is not a control.*
+
+---
+
+## 1. Research method and sources
+
+| Surface | Findings |
+| --- | --- |
+| **Website** | Product pages (`/how-it-works`, `/harness`, `/security`, `/byoc`, `/dave-mcp`, `/build-vs-buy`); 8 use-case pages (`cloud-cost`, `soc2-control-closure`, `drift-detection`, `security`, `shift-left`, `cloud-migration`, `sre-and-incidents`, `project-management`); `/integrations` (55 integrations); `/blog` |
+| **Support docs** (`docs.[dave.io](https://dave.io)`) | Full index at [`llms.txt`](https://docs.[dave.io](https://dave.io)/llms.txt) + per-integration `.md` pages. The **AWS/Azure/GCP/Kubernetes pages publish the exact roles, policies, and Terraform module variables** Dave uses. |
+| **Git repos** | GitHub org is **`daveio`** (docs config `gitSource { owner: "daveio", repo: "app" }`), but it has **0 public repos** — `app` is `isPrivate: true`. Artifacts ship as a private Helm chart (`ghcr.io/daveio/charts/agent`) and a release-bucket Terraform module (`dave-byoc-prod-templates.s3.amazonaws.com`), not source. |
+| **White papers** | The `/blog` "practical guide" series (e.g. [*How a DevOps AI Agent Fits Into an Existing CI/CD Pipeline*](https://www.[dave.io](https://dave.io)/blog/devops-ai-agent)) plus the SOC 2 / ISO 27001 / GDPR / HIPAA trust center. |
+
+**Key invariant.** Every [dave.io](https://dave.io) capability reduces to the same 5-step control shape:
+
+1. **Read-only by default** (standing read identity, no secrets, `Viewer`/`Reader`/`ViewOnlyAccess`).
+2. **Deterministic plan** (`terraform plan -out=tfplan.binary`).
+3. **Human approval** before anything is applied.
+4. **Time-scoped write** (a separate identity, minted for *this plan only*, expires at run end).
+5. **Verify in the source tool** (re-scan, re-check bill, re-check plan).
+
+The platform already encodes steps 2–4; the backlog below closes gaps in steps 1 and 5 and
+adds the *domain-specific* controls.
+
+---
+
+## 2. What already survives mapping (incremental only)
+
+| Existing module | [dave.io](https://dave.io) analogue |
+| --- | --- |
+| `aws/s3-public-access` | The exact fix Dave shows for "S3 bucket `exports-prod` is public" (`aws_s3_bucket_public_access_block`). |
+| `aws/scp-deny-baseline`, `gcp/org-policy-baseline`, `azure/policy-baseline` | Deny-by-default ceilings. |
+| `aws/identity-oidc` | The AWS "two hats" pattern (assumed role, no keys, external ID). |
+
+---
+
+## 3. Backlog — additional controls by domain
+
+> **Implemented this pass (see `infra/`):** A1 `aws/permissions-boundary` · A2 `aws/identity-oidc` elevated role (off by default) · A6 `github/repo-guardrails` · B1 drift gates (`.github/workflows/drift-scan.yml` + `.gitlab/ci/drift-scan.yml`, hourly `plan -detailed-exitcode -refresh-only`) · B2 `aws/cloudtrail-org` · C1 `aws/finops-budget` + `gcp/billing-budget` + `azure/cost-budget` · C2 `aws/resource-scheduler`. All `fmt`/`validate`/`validate-inputs` clean.
+>
+> Landed since the research pass: dual-provider CI (`TG_CI_PROVIDER`, `.github/` + `.gitlab/ci/` mirrors), locked-plan artifact handoff (GitHub upload/download, GitLab `needs:`), and the `tests/` module suite (docs `README.md` §10).
+
+### A. Identity & least-privilege (source: integration docs)
+
+These are the most concrete, because the docs publish the exact parameters.
+
+| # | Control | [dave.io](https://dave.io) source | Terraform module to build | Key resources |
+| --- | --- | --- | --- | --- |
+| A1 | **Permissions boundary ceiling** | [AWS doc](https://docs.[dave.io](https://dave.io)/integrations/aws.md) — `permissions_boundary_arn` = "the most Dave can ever do"; must allow `iam:SimulatePrincipalPolicy` | `modules/aws/permissions-boundary` | `aws_iam_policy`, `aws_iam_role` with `permissions_boundary`, role sim self-check |
+| A2 | **Elevated write role, off by default** | AWS doc — `enable_elevated_role` creates a separate write role *only when enabled*; default is read-only | extend `aws/identity-oidc` | read role + optional `elevated_role`, `max_session_duration` |
+| A3 | **GCP keyless WIF identity** | [GCP doc](https://docs.[dave.io](https://dave.io)/integrations/gcp.md) — WIF pool `dave-pool` + provider `dave-aws` + SA `dave-agent`, `roles/viewer`, attribute condition `attribute.aws_role=='<federation ARN>'` | `modules/gcp/wif-identity` | `google_iam_workload_identity_pool(_provider)`, `google_service_account`, `google_iam_*_binding` |
+| A4 | **Azure RBAC identity** | [Azure doc](https://docs.[dave.io](https://dave.io)/integrations/azure.md) — App Registration + **Reader** + **Monitoring Reader** + Graph `Directory.Read.All` (read-only) | `modules/azure/rbac-identity` | `azuread_application`, `azuread_service_principal`, `azurerm_role_assignment` ×2 |
+| A5 | **Kubernetes RBAC guardrails** | [K8s doc](https://docs.[dave.io](https://dave.io)/integrations/kubernetes.md) — `dave-agent-read-only` ClusterRole (get/list/watch, **no Secrets, no exec**) + optional `dave-agent-writer` bound to `edit`, used only while a change runs | `modules/kubernetes/rbac-guardrails` | `kubernetes_cluster_role(_binding)`, `kubernetes_service_account`, `kubernetes_network_policy` |
+| A6 | **Repository supply-chain guards** | [SOC 2 page](https://www.[dave.io](https://dave.io)/use-cases/soc2-control-closure) (CC8.1 branch protection) + CI/CD blog ("editing a workflow ≠ reading a build") | `modules/github/repo-guardrails` | `github_branch_protection`, `github_repository` secret scanning, Dependabot, CODEOWNERS, environment approvals |
+
+### B. Drift detection (source: [drift-detection](https://www.[dave.io](https://dave.io)/use-cases/drift-detection))
+
+| # | Control | [dave.io](https://dave.io) behavior | Module / change |
+| --- | --- | --- | --- |
+| B1 | **Scheduled refresh-only drift gate** | `terraform plan -detailed-exitcode -refresh-only` hourly; field-level diff; "who changed it" via CloudTrail | ✅ done — hourly scans in `.github/workflows/drift-scan.yml` + `.gitlab/ci/drift-scan.yml` |
+| B2 | **Organization-wide audit logging** | SOC 2 CC7.2 "CloudTrail on in every region"; the change shown is `is_multi_region_trail = true` + `enable_log_file_validation = true` | `modules/aws/cloudtrail-org` → multi-region org trail, log-file validation, S3 retention, SSE-KMS |
+
+### C. FinOps (source: [cloud-cost](https://www.[dave.io](https://dave.io)/use-cases/cloud-cost))
+
+| # | Control | [dave.io](https://dave.io) behavior | Module |
+| --- | --- | --- | --- |
+| C1 | **Budget + anomaly guardrails** | "Confirm on the next bill"; Cost Explorer / Kubecost / CloudZero / Finout | `modules/aws/finops-budget` (`aws_budgets_budget`, `aws_cost_anomaly_subscription`, `aws_budgets_budget_action`) + `modules/gcp/billing-budget` + `modules/azure/cost-budget` |
+| C2 | **Off-hours resource scheduler** | `schedule = "weekdays 07:00-20:00"`; "Dev and staging switch off at night" | `modules/aws/resource-scheduler` (`aws_autoscaling_schedule`, RDS/instance stop-start, tag opt-in) |
+| C3 | **Right-size + ownership tracing** | `instance_class` change + `tags.owner` per finding | mandatory cost-allocation tags; formalize `required_tags` on the budget module |
+
+### D. Security findings → code (source: [security](https://www.[dave.io](https://dave.io)/use-cases/security))
+
+| # | Control | [dave.io](https://dave.io) behavior | Module |
+| --- | --- | --- | --- |
+| D1 | **Threat-detection coverage** | GuardDuty + Security Hub feed the queue | `modules/aws/securityhub-baseline` (`aws_securityhub_*`, `aws_guardduty_detector`, `aws_config_configuration_recorder`) |
+| D2 | **Finding → PR remediation** | Wiz/Snyk findings "fixed as code", re-scanned in the raising tool | `modules/security/finding-remediation` (`snyk_*` / `wiz_*`) + Slack→PR→verify wire |
+
+### E. Compliance / SOC 2 (source: [soc2-control-closure](https://www.[dave.io](https://dave.io)/use-cases/soc2-control-closure))
+
+| # | Control | [dave.io](https://dave.io) finding | Module |
+| --- | --- | --- | --- |
+| E1 | **MFA enforcement** | CC6.1 "MFA on every admin account" | `modules/aws/mfa-baseline` |
+| E2 | **RDS encryption + hardening** | CC6.7 "Encryption at rest on RDS" | `modules/aws/rds-guardrails` (`storage_encrypted`, public access, deletion protection, backup retention) |
+| E3 | **CIS/SOC2 initiative + evidence export** | "Attach the proof… config snapshot" | `modules/azure/cis-initiative` (`azurerm_policy_set_definition`) + evidence artifact export |
+| E4 | **Stale access removal** | CC6.2 "Stale IAM users removed" | `modules/aws/iam-access-review` (last-used + `aws_iam_access_advisor`) |
+
+### F. Observability & SRE (source: [integrations](https://[dave.io](https://dave.io)/integrations) + on-call/CI-CD blog)
+
+| # | Control | Module |
+| --- | --- | --- |
+| F1 | **Cloud alarm baselines** | `modules/aws/alarms-baseline` (`aws_cloudwatch_*`), `modules/gcp/alert-policies`, `modules/azure/monitor-alerts` |
+| F2 | **On-call topology as code** | `modules/pagerduty/oncall` (services, escalation policies, schedules — read-only + JIT) |
+| F3 | **SLO / Synthetics monitors** | `modules/datadog/monitors` (`datadog_monitor`, `datadog_synthetics_test`) |
+
+### G. Data & storage integrity (source: Backblaze B2 / Neon integrations + security)
+
+| # | Control | Module |
+| --- | --- | --- |
+| G1 | **Immutable storage / retention** | `modules/aws/s3-object-lock` (versioning, object lock, lifecycle, cross-region replication) + `modules/azure/backup-baseline` |
+| G2 | **Backup with vault lock** | `modules/aws/backup-baseline` (`aws_backup_vault_lock_configuration`, `aws_backup_plan`) |
+| G3 | **Read-only storage keys** | `modules/backblaze/key-policy` / `modules/neon/governance` (read-only application-key pattern) |
+
+### H. AI / GPU compute governance (source: Claude / OpenAI / Modal / Nebius integrations)
+
+| # | Control | Module |
+| --- | --- | --- |
+| H1 | **AI platform guardrails** | `modules/modal/workspace-guardrails` / `modules/openai/org-governance` (API-key governance, spend limits, member access) — the `05-ai-compute.mdc` idea made concrete |
+
+### I. Cross-cutting control patterns (source: harness + AWS Terraform module contract)
+
+| # | Control | Where it fits |
+| --- | --- | --- |
+| I1 | **Self-guarding modules** — pin by SHA-256 + `precondition` asserting expected account/partition ("refuses to run against any other account") | `version = "git::…?ref=vX.Y.Z"` pinning + lifecycle preconditions in every module |
+| I2 | **Two-hat module interface convention** — every identity module exposes `read_role` + optional `elevated_role` + `enable_elevated = false` default | codify in `root.hcl` + a `module-interface` rule |
+| I3 | **Command allowlist kernel** — formalize `PreToolUse`/`PostToolUse` into a `describe-*`/`list-*` read allowlist with write-gated escalation | ✅ partially done — `PreToolUse.sh` blocks destructive verbs + gates `apply` on saved-plan + `CONTROL_ALLOW_APPLY=1`; the `describe-*` allowlist shape remains open |
+
+---
+
+## 4. Suggested sequencing (quick wins first)
+
+1. **B1 + B2** (drift gate + CloudTrail org trail) — ✅ done. The hourly `-refresh-only` scans run in both pipelines; the org trail ships as `aws/cloudtrail-org`.
+2. **A1 + A2** (permissions boundary + elevated-role toggle) — low lift, extends `aws/identity-oidc`.
+3. **A6 + C1 + C2** (GitHub guards + budget/anomaly + scheduler) — high value on well-supported providers (`github`, `aws`).
+4. **A3 + A4 + A5** (GCP WIF + Azure RBAC + K8s RBAC) — close the identity parity gap with the other clouds.
+5. **D1 + E1 + E2 + G1/G2** (SecurityHub/GuardDuty, MFA, RDS, backup) — the compliance tier.
+6. **F1/F2/F3** (alarms, on-call, monitors) — observability tier, provider availability aside.
+
+---
+
+## 5. Caveat
+
+`daveio/app` and its docs are private, so items A3/A4/A5 are reconstructed from the
+*published* role/policy details in the public docs (which are quite literal), not from
+source code — the same basis used for the controls already built.

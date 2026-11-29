@@ -1,0 +1,49 @@
+# Checkov policy for the SECURITY judge (plan stage, both CIs).
+# Calibration status: BASELINED 2026-11-26 (checkov 3.4.11, `bridgecrew/checkov:latest`
+# digest recorded in CI logs). 44 passed; 8 intentional failures accepted below,
+# each with its reason. CKV_AWS_300 was FIXED in code (abort_incomplete_multipart_upload),
+# not skipped. Zero parse errors (boundary_read/boundary_write validations are written
+# single-expression so Checkov's vendored hcl2 parser accepts them).
+#
+# Promotion rule: this file gates the pipeline (soft_fail:false / hard-fail CI).
+# To accept a NEW finding you must add its ID here with a written reason in the
+# same PR that introduces the code — an unlisted failure blocks merge.
+framework:
+  - terraform
+# NOTE: keep `directory` out of this file — the working directory differs
+# between local runs, GitHub (/github/workspace), and GitLab ($CI_PROJECT_DIR).
+# Each pipeline passes `-d` explicitly so the same file gates everywhere.
+compact: true
+quiet: true
+skip-check:
+  # --- cloudtrail-org audit bucket: intentional single-region, no access-log loop ---
+  # CKV_AWS_18 (S3 access logging): enabling access logging on the AUDIT bucket
+  # itself would create a self-referential log loop (audit bucket logging its own
+  # access). Accepted: the trail's own delivery + KMS + versioning is the control.
+  - CKV_AWS_18
+  # CKV_AWS_144 (cross-region replication): the org trail must stay in the
+  # governed partition/region (§7.1: no cross-boundary state). Replicating audit
+  # logs out of region would violate data residency by design.
+  - CKV_AWS_144
+  # CKV2_AWS_62 (bucket event notifications): nothing consumes audit-bucket events;
+  # notifications with no consumer are noise, not security.
+  - CKV2_AWS_62
+  # --- cloudtrail-org trail delivery: SNS/CloudWatch deliberately out of scope ---
+  # CKV_AWS_252 (SNS topic on trail): fan-out belongs to the incident-response
+  # layer (backlog F-tier), not the audit-trail module. Wiring SNS here would
+  # couple evidence collection to alerting.
+  - CKV_AWS_252
+  # CKV2_AWS_10 (CloudWatch Logs integration): same reason — delivery to the audit
+  # bucket IS the evidence path; dual-delivery doubles cost and partition surface
+  # for no additional auditability.
+  - CKV2_AWS_10
+  # --- permissions-boundary read policy: Resource:"*" is the ceiling's job ---
+  # CKV_AWS_287 (credentials exposure), CKV_AWS_288 (data exfiltration),
+  # CKV_AWS_355 ("*" resource): a permissions boundary is an ALLOWLIST CEILING —
+  # Resource:"*" scoped by an explicit, validated Action allowlist (describe/list/get
+  # + SimulatePrincipalPolicy, write verbs refused by validation). Restricting
+  # Resource here would break the ceiling semantics: the boundary must cover every
+  # resource the role may legitimately describe. The Action list IS the control.
+  - CKV_AWS_287
+  - CKV_AWS_355
+  - CKV_AWS_288

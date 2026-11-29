@@ -1,0 +1,28 @@
+# =============================================================================
+# .gitlab/ci/drift-scan.yml — GitLab CI mirror of .github/workflows/drift-scan.yml.
+# Hourly refresh-only scan: exit 2 == drift => reconcile to code or revert.
+# Selection: runs only when TG_CI_PROVIDER == "gitlab" (docs §3 "CI providers").
+# =============================================================================
+
+include:
+  - local: .gitlab/ci/defaults.yml
+
+stages:
+  - drift
+
+drift-scan:
+  extends: .ci-rules-drift
+  stage: drift
+  needs: []
+  script:
+    - cd infra && terragrunt run-all init
+    - cd infra && (terragrunt run-all plan -detailed-exitcode -refresh-only || code=$?); echo "exit=${code:-0}"
+    - |
+      if [ "${code:-0}" = "2" ]; then
+        echo "DRIFT DETECTED - reconcile to code or revert"
+      elif [ "${code:-0}" = "1" ]; then
+        echo "drift scan failed"; exit 1
+      else
+        echo "No drift. All resources match code."
+      fi
+    - bash .cline/hooks/PostToolUse.sh "drift scan (exit ${code:-0})"

@@ -1,0 +1,46 @@
+# ---- Cloud Controls repo ignores ----
+# Local override values & secrets (build.mdc §7.1-7.2: no hardcoded secrets)
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+!terraform.tfvars.example
+
+# Terraform runtime / state (state never committed — build.mdc §7.4)
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl.bak
+crash.log
+crash.*.log
+# NOTE: .terraform/ working copies (from tests/lib/run_module.sh local init)
+# stay ignored by the rule above; committed .terraform.lock.hcl files are the
+# deterministic-build record (§7.3) and are NOT ignored.
+
+# Plan artifacts & checksums (deterministic-gate transient files — build.mdc §6)
+*.tfplan
+*.tfplan.binary
+tfplan.binary
+tfplan.sha256
+*.plan
+.external_modules/
+
+# Terragrunt cache
+.terragrunt-cache/
+.terragrunt-cache/
+terragrunt_rendered.json
+
+# Secrets / credentials
+*.pem
+*.key
+*.p12
+credentials.json
+.env
+.env.*
+*.secret
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

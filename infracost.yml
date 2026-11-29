@@ -1,0 +1,13 @@
+# Infracost project config — advisory cost judge (plan stage, both CIs).
+# Read this before promoting: Infracost prices billable resources by running
+# `terraform init` plus provider calls, so it REQUIRES cloud credentials —
+# which Stage 1 deliberately lacks (§7.1: no static keys). Until a
+# credentialed-but-still-read-only estimate environment exists, every
+# invocation MUST tolerate init failure and degrade to
+# "skipped — breakdown needs provider credentials" (never red). Do not
+# promote this judge to blocking without solving credentials first.
+# Auto-detect scans all infra/ leaves. Deny-only modules (SCPs, org policies,
+# IAM roles, budget monitors) price at $0 — expected noise, filter don't chase.
+# Calibration signal lives in the cost-bearing modules: cloudtrail-org
+# (S3 + KMS + trail) first; usage-file/skips only with written reasons.
+version: 0.1

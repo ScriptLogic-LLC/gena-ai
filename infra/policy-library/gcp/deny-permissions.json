@@ -1,0 +1,7 @@
+{
+  "denied_permissions": [
+    "iam.googleapis.com/serviceAccounts.create",
+    "iam.googleapis.com/serviceAccountKeys.create",
+    "storage.googleapis.com/buckets.delete"
+  ]
+}

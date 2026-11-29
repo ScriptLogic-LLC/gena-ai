@@ -1,0 +1,269 @@
+name: controls-plan-apply
+# Two-stage deterministic-gate pipeline (build.mdc §6).
+# Stage 1 "triage-readonly": investigate + plan + checksum (no write creds).
+# Stage 2 "production-infra": human-approved apply of the exact plan binary.
+#
+# MODULAR JUDGES — each plan-stage judge is independently toggleable via
+# repo-level GitHub variables (Settings → Secrets and variables → Actions → Variables):
+#
+#   TG_JUDGE_TFLINT      default: true   (lint, GATING)
+#   TG_JUDGE_CHECKOV     default: true   (security, GATING)
+#   TG_JUDGE_TRIVY       default: false  (IaC + container, ADVISORY)
+#   TG_JUDGE_SEMGREP     default: false  (SAST, ADVISORY)
+#   TG_JUDGE_TRUFFLEHOG  default: false  (secret scan, ADVISORY)
+#
+# Set a variable to "false" to disable a gating judge, or "true" to enable an
+# advisory judge. The CI-provider selector (TG_CI_PROVIDER) still governs the
+# whole workflow (docs §3 "CI providers").
+
+on:
+  pull_request:
+    branches: [main]
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+    inputs:
+      TG_JUDGE_TFLINT:
+        description: 'Run tflint lint judge (true/false), default true'
+        required: false
+        default: 'true'
+      TG_JUDGE_CHECKOV:
+        description: 'Run Checkov security judge (true/false), default true'
+        required: false
+        default: 'true'
+      TG_JUDGE_TRIVY:
+        description: 'Run Trivy IaC+container judge (true/false), default false'
+        required: false
+        default: 'false'
+      TG_JUDGE_SEMGREP:
+        description: 'Run Semgrep SAST judge (true/false), default false'
+        required: false
+        default: 'false'
+      TG_JUDGE_TRUFFLEHOG:
+        description: 'Run TruffleHog secret scan judge (true/false), default false'
+        required: false
+        default: 'false'
+
+permissions:
+  id-token: write        # OIDC => short-lived cloud credentials (no static keys)
+  contents: read
+  pull-requests: write
+  security-events: write # SARIF upload for Checkov / Trivy results
+
+jobs:
+  plan:
+    name: plan (triage-readonly)
+    runs-on: ubuntu-latest
+    environment: triage-readonly            # read-only identity only
+    # CI-provider selection (docs §3 "CI providers"): skip every job here when
+    # TG_CI_PROVIDER=gitlab — those pipelines run under .gitlab/ci/* instead.
+    # Unset / auto / github selects GitHub; anything else disables both sides.
+    if: ${{ vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.11.4", terraform_wrapper: false }
+      - uses: gruntwork-io/terragrunt-action@v2
+        with: { terragrunt_version: "0.75.10" }
+
+      - name: Permission kernel (plan-only allowlist)
+        run: bash .cline/hooks/PreToolUse.sh plan
+
+      # ---- 2. Core validation (always runs) ----
+      - name: Validate + fmt all controls
+        working-directory: infra
+        run: |
+          terragrunt run-all init
+          terragrunt run-all validate
+
+      # ---- 3. Modular judges (each toggleable via vars.TG_JUDGE_*) ----
+
+      # --- Lint judge: tflint (GATING — default ON) ---
+      - name: "Lint judge: tflint (GATING)"
+        if: ${{ vars.TG_JUDGE_TFLINT != 'false' }}
+        working-directory: infra
+        run: |
+          curl -sSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash -s -- -b /usr/local/bin v0.66.0
+          tflint --init --config-file ../.tflint.hcl
+          tflint --config-file ../.tflint.hcl --module modules/aws/scp-deny-baseline
+          tflint --config-file ../.tflint.hcl --module modules/aws/identity-oidc
+          tflint --config-file ../.tflint.hcl --module modules/aws/permissions-boundary
+          tflint --config-file ../.tflint.hcl --module modules/aws/cloudtrail-org
+          tflint --config-file ../.tflint.hcl --module modules/aws/finops-budget
+          tflint --config-file ../.tflint.hcl --module modules/aws/resource-scheduler
+          tflint --config-file ../.tflint.hcl --module modules/aws/s3-public-access
+          tflint --config-file ../.tflint.hcl --module modules/gcp/org-policy-baseline
+          tflint --config-file ../.tflint.hcl --module modules/gcp/billing-budget
+          tflint --config-file ../.tflint.hcl --module modules/azure/policy-baseline
+          tflint --config-file ../.tflint.hcl --module modules/azure/cost-budget
+          tflint --config-file ../.tflint.hcl --module modules/oci/identity-baseline
+          tflint --config-file ../.tflint.hcl --module modules/cloudflare/access-baseline
+          tflint --config-file ../.tflint.hcl --module modules/github/repo-guardrails
+          echo "tflint passed (lint judge clean)." >> "$GITHUB_STEP_SUMMARY"
+
+      # --- Security judge: Checkov (GATING — default ON) ---
+      - name: "Security judge: Checkov (GATING)"
+        if: ${{ vars.TG_JUDGE_CHECKOV != 'false' }}
+        id: checkov
+        run: |
+          echo "## Security judge: Checkov (GATING)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p reports
+          # Pinned image == calibrated scanner. No --soft-fail: unlisted failures
+          # block merge. Intentional findings live in .checkov.yml skip-check with
+          # written reasons (BASELINED 2026-11-26). NOTE: the flag is --config-file
+          # (-c means check-filtering and would silently ignore this file).
+          docker pull bridgecrew/checkov@sha256:68da9ede242807850ab346b533dc1e4d2b00e15a9e6b4b595654d39c7f2e2566
+          docker run --rm -v "$PWD:/tf:ro" bridgecrew/checkov@sha256:68da9ede242807850ab346b533dc1e4d2b00e15a9e6b4b595654d39c7f2e2566 --config-file /tf/.checkov.yml -d /tf/infra/modules --output cli --output sarif --output-file-path /tf/reports/results.sarif 2>&1 | tee reports/checkov.out
+          echo "Checkov passed with zero unlisted failures (see SARIF artifact)." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+
+      # --- IaC Security judge: Trivy (ADVISORY — default OFF) ---
+      - name: "IaC Security judge: Trivy (ADVISORY)"
+        if: ${{ vars.TG_JUDGE_TRIVY == 'true' }}
+        id: trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'config'
+          scan-ref: './infra/modules'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'HIGH,CRITICAL'
+        continue-on-error: true
+
+      # --- SAST judge: Semgrep (ADVISORY — default OFF) ---
+      - name: "SAST judge: Semgrep (ADVISORY)"
+        if: ${{ vars.TG_JUDGE_SEMGREP == 'true' }}
+        id: semgrep
+        uses: returntocorp/semgrep-action@v5
+        with:
+          config: '>returntocorp/semgrep-hcl'
+        continue-on-error: true
+
+      # --- Secret scan judge: TruffleHog (ADVISORY — default OFF) ---
+      - name: "Secret scan judge: TruffleHog (ADVISORY)"
+        if: ${{ vars.TG_JUDGE_TRUFFLEHOG == 'true' }}
+        id: trufflehog
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: '.'
+        continue-on-error: true
+
+      # --- Policy judge: Conftest / OPA on plan JSON (ADVISORY — default OFF) ---
+      - name: "Policy judge: Conftest (ADVISORY)"
+        if: ${{ vars.TG_JUDGE_CONFTEST == 'true' }}
+        id: conftest
+        continue-on-error: true
+        run: |
+          echo "## Policy judge: Conftest (ADVISORY)" >> "$GITHUB_STEP_SUMMARY"
+          wget -q https://github.com/instrumenta/conftest/releases/download/v1.0.0/conftest_1.0.0_Linux_x86_64.tar.gz -O /tmp/conftest.tar.gz
+          tar -xzf /tmp/conftest.tar.gz -C /tmp conftest
+          mkdir -p reports
+          # Conftest evaluates infra/.conftest/policies/*.rego against every plan JSON.
+          # Run the plan first (terraform show -json needs no cloud creds on a saved plan).
+          (cd infra && terragrunt run-all plan -out=tfplan.binary 2>/dev/null || true)
+          find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \; 2>/dev/null || true
+          find infra -name tfplan.json -exec /tmp/conftest test --policy infra/.conftest/policies --all-namespaces {} \; 2>&1 | tee reports/conftest.out || true
+          echo "Conftest complete (advisory)." >> "$GITHUB_STEP_SUMMARY"
+
+      # --- Integration judge: Terratest (ADVISORY — default OFF, needs AWS dev creds) ---
+      - name: "Integration judge: Terratest (ADVISORY)"
+        if: ${{ vars.TG_JUDGE_TERRATEST == 'true' }}
+        id: terratest
+        continue-on-error: true
+        run: |
+          echo "## Integration judge: Terratest (ADVISORY)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Requires AWS dev credentials (OIDC or AWS_* env). See docs/terratest.md." >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p reports
+          cd test/terratest && go test -v -timeout 30m ./... 2>&1 | tee ../../reports/terratest.out || true
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+
+      # ---- 4. Upload advisory artifacts (always, if files exist) ----
+      - name: Upload advisory artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: advisory-${{ github.run_id }}
+          path: |
+            reports/checkov.out
+            reports/results.sarif
+            trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Validate + plan all controls
+        working-directory: infra
+        run: |
+          terragrunt run-all init
+          terragrunt run-all validate
+          terragrunt run-all plan -out=tfplan.binary
+
+      - name: Plan checksum (deterministic gate)
+        working-directory: infra
+        run: |
+          find . -name tfplan.binary -exec sha256sum {} \; | tee tfplan.sha256
+          echo "PLAN_SHA=$(sha256sum tfplan.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        id: checksum
+
+      - name: Upload locked plan (Stage 2 handoff)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ github.run_id }}
+          path: |
+            infra/**/tfplan.binary
+            infra/**/tfplan.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Post plan digest to PR
+        if: github.event_name == 'pull_request'
+        env:
+          PLAN_SHA: ${{ steps.checksum.outputs.PLAN_SHA }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body "### Control plan ready for review
+            - Plan SHA-256: \`${PLAN_SHA}\`
+            - A cloud engineer must approve before any write." || true
+
+      - name: Audit trail
+        run: bash .cline/hooks/PostToolUse.sh "plan run for ${{ github.event.pull_request.number || github.event.issue.number }}"
+
+  apply:
+    name: apply (production-infra)
+    runs-on: ubuntu-latest
+    environment: production-infra            # required reviewers gate this env
+    needs: plan
+    if: (${{ vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github' }}) && ((github.event_name == 'pull_request_review' && github.event.review.state == 'approved') || github.event_name == 'workflow_dispatch')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.11.4", terraform_wrapper: false }
+      - uses: gruntwork-io/terragrunt-action@v2
+        with: { terragrunt_version: "0.75.10" }
+
+      - name: Download locked plan (Stage 1 handoff)
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ github.run_id }}
+          path: infra
+
+      - name: Apply the locked plan only (no improvising)
+        working-directory: infra
+        env:
+          CONTROL_ALLOW_APPLY: "1"          # JIT write identity, scoped to this plan
+        run: |
+          terragrunt run-all init
+          terragrunt run-all apply tfplan.binary
+
+      - name: Post-apply drift check (put changes back in code)
+        working-directory: infra
+        run: |
+          terragrunt run-all plan -detailed-exitcode || code=$?
+          # exit 2 == drift => open a remediation PR, exit 0 == clean, 1 == error
+          if [ "${code:-0}" = "2" ]; then echo "DRIFT DETECTED - reconcile to code"; fi
+
+      - name: Audit trail
+        run: bash .cline/hooks/PostToolUse.sh "apply run for ${{ github.event.pull_request.number }}"

@@ -1,0 +1,73 @@
+# FinOps guardrails (build.mdc §3.1 / dave.io cloud-cost): a hard monthly cost
+# budget with forecast + actual alerts, plus Cost Explorer anomaly detection.
+# Findings close only when the saving shows up on the next bill.
+
+# Partition lookup reserved for GovCloud parity (cf. identity-oidc locals.partition).
+# tflint-ignore: terraform_unused_declarations
+data "aws_partition" "current" {}
+data "aws_caller_identity" "current" {}
+
+locals {
+  budget_name = "${var.org}-${var.env}-monthly-cost"
+  account_id  = var.account_id != "" ? var.account_id : data.aws_caller_identity.current.account_id
+}
+
+resource "aws_budgets_budget" "monthly" {
+  name         = local.budget_name
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_limit)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  # Scope to the governed account (defaults to the calling account).
+  cost_filter {
+    name   = "LinkedAccount"
+    values = [local.account_id]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = var.alert_threshold_percent
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_sns_topic_arns  = var.alert_sns_topic_arns
+    subscriber_email_addresses = var.alert_email_addresses
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_sns_topic_arns  = var.alert_sns_topic_arns
+    subscriber_email_addresses = var.alert_email_addresses
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(var.alert_sns_topic_arns) > 0 || length(var.alert_email_addresses) > 0
+      error_message = "A budget must route alerts somewhere (SNS topic ARN or email address)."
+    }
+  }
+
+  tags = merge(var.mandatory_tags, { purpose = "finops-budget" })
+}
+
+# Cost Explorer anomaly detection (dave.io FinOps: "confirm on the next bill").
+resource "aws_ce_anomaly_monitor" "service" {
+  count             = var.enable_anomaly_alerts ? 1 : 0
+  name              = "${var.org}-${var.env}-anomaly-service"
+  monitor_type      = "DIMENSIONAL"
+  monitor_dimension = "SERVICE"
+}
+
+resource "aws_ce_anomaly_subscription" "service" {
+  count            = var.enable_anomaly_alerts && length(var.alert_sns_topic_arns) > 0 ? 1 : 0
+  name             = "${var.org}-${var.env}-anomaly-service-sub"
+  monitor_arn_list = [aws_ce_anomaly_monitor.service[0].arn]
+  frequency        = "IMMEDIATE"
+  subscriber {
+    type    = "SNS"
+    address = var.alert_sns_topic_arns[0]
+  }
+}

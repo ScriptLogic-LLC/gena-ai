@@ -1,0 +1,76 @@
+# Custom Semgrep rules for Controls-as-Code conventions (build.mdc §8, §10).
+#
+# Run with (repo root): semgrep --config infra/.semgrep/rules/controls-as-code.yaml infra
+#
+# In GitHub Actions the dedicated Semgrep action runs the registry HCL rules
+# (`>returntocorp/semgrep-hcl`) and can also append these repo-specific rules
+# via --config infra/.semgrep/rules/controls-as-code.yaml. In GitLab the same
+# file is mounted into the semgrep container. Treat these rules as ADVISORY
+# unless a manager promotes TG_JUDGE_SEMGREP to a gating judge.
+#
+# Why some "absence" rules are NOT implemented here:
+# * `mandatory_tags` presence and `prevent_destroy` on irreversible resources
+#   cannot be expressed reliably as single Semgrep HCL patterns. They are
+#   enforced by `terragrunt validate-inputs`, module `precondition`s, and the
+#   contract tests instead — Semgrep is the wrong engine for absence checks.
+
+rules:
+  - id: gena-ai-no-hardcoded-account-id
+    languages: [hcl]
+    paths:
+      include:
+        - infra/modules/**.tf
+      exclude:
+        - infra/modules/**/test/**
+    message: "No hardcoded AWS account IDs in modules — use local.cfg.account_id or data.aws_caller_identity (build.mdc §7.2)."
+    severity: ERROR
+    patterns:
+      - pattern-regex: "(111122223333|000000000000)"
+
+  - id: gena-ai-no-hardcoded-secret
+    languages: [hcl]
+    paths:
+      include:
+        - infra/modules/**.tf
+      exclude:
+        - infra/modules/**/test/**
+    message: "No hardcoded secrets or tokens in modules — use sensitive variables or provider-native env vars (build.mdc §7.1). TruffleHog is the authoritative secret scanner; this is a cheap HCL backstop."
+    severity: ERROR
+    pattern-regex: '(?i)(aws_secret|access_key|secret_key|password|token|api_key)\s*=\s*"[^"]{8,}"'
+
+  - id: gena-ai-sensitive-var-for-tokens
+    languages: [hcl]
+    paths:
+      include:
+        - infra/modules/**/variables.tf
+    message: "Variables whose names suggest tokens or secrets should mark `sensitive = true` (build.mdc §7.1)."
+    severity: WARNING
+    patterns:
+      - pattern: |
+          variable "$NAME" {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: "(?i)(token|secret|password|api_key|private_key)"
+      - pattern-not-inside: |
+          variable "$NAME" {
+            ...
+            sensitive = true
+            ...
+          }
+
+  - id: gena-ai-no-auto-approve
+    languages: [hcl]
+    message: "-auto-approve is forbidden in CI (build.mdc §10 anti-pattern)."
+    severity: ERROR
+    pattern-regex: "-auto-approve"
+
+  - id: gena-ai-deny-baseline-first
+    languages: [hcl]
+    paths:
+      include:
+        - infra/modules/**.tf
+    message: "SCP/policy deny baselines should deny dangerous actions, not allow-all (build.mdc §10 anti-pattern)."
+    severity: ERROR
+    pattern-regex: '"\*"\s*:\s*"\*"'

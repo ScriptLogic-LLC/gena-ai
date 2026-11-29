@@ -1,0 +1,28 @@
+# FinOps guardrails (build.mdc §3.6 / dave.io cloud-cost): a hard monthly subscription
+# budget with forecast + actual thresholds for Azure.
+
+resource "azurerm_consumption_budget_subscription" "monthly" {
+  name            = "${var.org}-${var.env}-monthly-cost"
+  subscription_id = var.subscription_id
+  amount          = var.monthly_limit
+  time_grain      = "Monthly"
+
+  time_period {
+    start_date = var.budget_start_date
+    end_date   = var.budget_end_date
+  }
+
+  notification {
+    enabled        = true
+    threshold      = var.alert_threshold_percent
+    operator       = "GreaterThan"
+    contact_emails = var.alert_email_addresses
+  }
+
+  notification {
+    enabled        = true
+    threshold      = 100
+    operator       = "GreaterThan"
+    contact_emails = var.alert_email_addresses
+  }
+}

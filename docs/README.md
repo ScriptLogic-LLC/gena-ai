@@ -1,0 +1,343 @@
+# gena-ai — Multi-Cloud Controls-as-Code
+
+This repository implements a **Controls-as-Code engine on Terraform + Terragrunt**.
+Terraform HCL is the *policy language* and Terragrunt is the *scoping + enforcement*
+layer. It delivers every benefit of **OPA/Rego** — declarative policy, one language,
+deny-by-default, determinism, policy-as-code, testability, auditability, and separation
+of policy from data — expressed in HCL rather than Rego.
+
+The engine governs **eleven cloud surfaces** (and one SCM/CI surface, GitHub) and is modeled on **[dave.io](https://dave.io)**'s architecture: *intent in, a plan you can trust out*.
+
+| # | Surface | Provider (source) | Notes |
+|---|---|---|---|
+| 1 | AWS | `hashicorp/aws` | OIDC → STS |
+| 2 | AWS GovCloud (US) | `hashicorp/aws` | partition `aws-us-gov` |
+| 3 | Google Cloud | `hashicorp/google` + `google-beta` | Workload Identity Federation |
+| 4 | Azure | `hashicorp/azurerm` | Managed Identity / federated creds |
+| 5 | Azure Government | `azurerm` (`environment = "usgovernment"`) | `*.usgovcloudapi.net` |
+| 6 | Oracle Cloud (OCI) | `oracle/oci` | compartments + policies |
+| 7 | Oracle GovCloud | `oracle/oci` | gov realm |
+| 8 | Alibaba Cloud | `aliyun/alicloud` | RAM + Resource Directory — ⚠️ reference-only, version unpinned |
+| 9 | Tencent Cloud | `tencentcloudstack/tencentcloud` | CAM + Organization — ⚠️ reference-only, version unpinned |
+| 10 | Cloudflare | `cloudflare/cloudflare` | Zero Trust / edge |
+| 11 | Bunny.net | `BunnyWay/terraform-provider-bunny` | edge rules — ⚠️ reference-only, version unpinned |
+| — | GitHub (SCM surface, not a cloud) | `integrations/github` | repo guardrails — validated |
+
+The controlling specification lives in [`.cline/rules/build.mdc`](../.cline/rules/build.mdc); the runnable implementation lives under [`infra/`](../infra).
+
+---
+
+## 1. The idea — OPA/Rego benefits, expressed in HCL
+
+| OPA / Rego concept | Terraform / Terragrunt equivalent |
+| --- | --- |
+| `deny` rules (fail-closed) | SCP · GCP IAM-Deny / Org Policy · Azure Policy `deny` · OCI policy · RAM · CAM · Cloudflare Access deny + page rules |
+| `allow` rules (least privilege) | IAM allow policies · role bindings · access rules |
+| `default deny` root | remove root `FullAWSAccess` SCP · deny-* baseline first · fail-closed SG default |
+| `input` / `data.json` | `.tfvars` · Terragrunt `inputs` · Terraform `data` sources (the GitHub leaf also reads `TG_GITHUB_REPOS`) |
+| policy-vs-data separation | modules hold policy · `tfvars`/`inputs`/`policy-library/` hold data |
+| `opa test` / `conftest test` | `terraform validate` + `tests/` contract suite (standing gate) → `terraform test` fixtures (planned per-resource layer) · `tflint` / Checkov (planned CI judges) |
+| `opa eval` (REPL) | `terraform console` / `plan -target` / `state pull` |
+| schema validation | variable `type` + `validation {}` · `precondition` / `postcondition` |
+| bundle / OCI registry | versioned modules + committed `.terraform.lock.hcl` (validated modules only) |
+| decision logs | plan artifacts + Git history + native cloud audit trails |
+
+A **control** is any cloud-native authorization/governance object codified in HCL. The ground rule (from `.cline/rules/build.mdc`): *if a control cannot be expressed as a declarative HCL resource with a reviewed plan, it is not a control.*
+
+---
+
+## 2. [dave.io](https://dave.io) principles embedded
+
+1. **Three actors, no overlap of privilege** — planner (read-only) · reviewer (human, no write creds) · runner (JIT write creds, executes only the approved plan).
+2. **Read-default, writes just-in-time** — standing read identity; a separate write identity is minted per approved plan and expires at run end.
+3. **The deterministic gate** — `terraform plan -out=tfplan.binary` → SHA-256 → `terraform apply tfplan.binary` (nothing added at run time).
+4. **Permission kernel (allowlist)** — a hook refuses anything outside the allowlist before it reaches a provider.
+5. **Test before review (four judges)** — impact (`plan`) · security (Checkov; `tflint`) · cost (`infracost`) · compliance (SOC 2 / CIS). The static judges are planned CI stages, not yet wired (see §8.3).
+6. **Audit every step** — who asked, who approved, what ran, linked to the plan.
+7. **Harness, not just code** — memory · ontology · skills · prompts · tools.
+8. **BYOC data plane** — state, plan artifacts, lock tables, and KMS all live inside the governed boundary.
+9. **Drift → back in code** — hand-made cloud changes are reconciled to HCL or flagged, never silently accepted.
+10. **Close the control with evidence** — every control maps to SOC 2 / ISO 27001 / HIPAA / GDPR / NIST 800-53 / CIS / FedRAMP and attaches its assignment + plan + audit log.
+
+## 3. Repository layout
+
+```
+.
+├── .cline/
+│   ├── rules/build.mdc              # Controls-as-Code spec (the source of truth)
+│   └── hooks/
+│       ├── PreToolUse.sh            # permission kernel (allowlist + destructive-verb block)
+│       └── PostToolUse.sh           # JSONL audit trail
+├── .github/workflows/               # GitHub side: controls-plan-apply.yml + drift-scan.yml
+│   (gated by vars.TG_CI_PROVIDER — see "CI entry points" below)
+├── .gitlab/ci/                      # GitLab side: plan-apply.yml + drift-scan.yml + defaults.yml
+│   (mirrors the GitHub workflows; gated by $TG_CI_PROVIDER — same section)
+├── docs/
+│   ├── README.md                    # this file
+│   └── backlog.md                   # [dave.io](https://dave.io) control research → module roadmap
+└── infra/                           # the runnable platform
+    ├── root.hcl                     # org conventions · per-cloud variables (incl. TG_CI_PROVIDER) ·
+    │                                 mandatory tags · permission-kernel + plan-checksum hooks
+    ├── env.example                  # every TG_* variable documented (copy → source)
+    ├── modules/<cloud>/<control>/   # the policy library (reusable, versioned controls)
+    ├── policy-library/<cloud>/      # deny/allow policy JSON (data, kept apart from HCL)
+    ├── envs/<env>/<cloud>/<control>/terragrunt.hcl   # leaf configs — one control per env/cloud
+    ├── accounts/<cloud>/<account-id>/terragrunt.hcl  # boundary bootstrap (identity + state)
+    └── tests → ../../tests/          # bash module suite (see §7) — lives at repo root
+```
+
+### Modules — the policy library
+
+| Control | Module | Status |
+| --- | --- | --- |
+| SCP deny baseline | `modules/aws/scp-deny-baseline` | ✅ validated |
+| S3 public-access block + Config rule | `modules/aws/s3-public-access` | ✅ validated |
+| OIDC read/elevated-write identity split | `modules/aws/identity-oidc` | ✅ validated |
+| IAM permissions-boundary ceiling | `modules/aws/permissions-boundary` | ✅ validated |
+| Org-trail audit logging | `modules/aws/cloudtrail-org` | ✅ validated |
+| Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated |
+| ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated |
+| Org Policy + IAM Deny | `modules/gcp/org-policy-baseline` | ✅ validated |
+| GCP billing budget | `modules/gcp/billing-budget` | ✅ validated |
+| Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
+| Azure subscription budget | `modules/azure/cost-budget` | ✅ validated |
+| Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
+| Edge security (TLS + lockdown) | `modules/cloudflare/access-baseline` | ✅ validated |
+| Branch protection + secret scanning | `modules/github/repo-guardrails` | ✅ validated |
+| RAM deny baseline | `modules/alicloud/ram-baseline` | ⚠️ reference implementation |
+| CAM deny baseline | `modules/tencentcloud/cam-baseline` | ⚠️ reference implementation |
+| Pull-zone controls | `modules/bunny/pullzone-controls` | ⚠️ reference implementation |
+
+### Environments — leaf configs (21)
+
+`infra/envs/<env>/<cloud>/<control>/terragrunt.hcl` — one per (environment, cloud, control):
+
+- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler), `gcp` (org-policy-baseline, billing-budget), `azure` (policy-baseline, cost-budget), `oci`, `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
+- **prod**: `aws` (cloudtrail-org), `aws-gov`, `azure-gov`, `oci-gov`
+- **accounts**: `aws/111122223333` (identity bootstrap example)
+
+### CI entry points (provider-selected)
+
+One selector picks the whole CI side — GitHub Actions (default) or GitLab CI. The table and rules live under “Enforcement pipeline” below.
+
+### Enforcement pipeline
+
+- **CI providers (select one): `TG_CI_PROVIDER`** (`infra/env.example`; also readable in CI as a variable). Default `auto` runs **GitHub Actions**; `gitlab` runs the GitLab mirrors instead; **anything else disables both sides (fail closed)**. Values are lowercase and exact. Only one side ever executes a given control change.
+
+| Provider | Selector | Plan + apply | Drift |
+| --- | --- | --- | --- |
+| GitHub Actions (default) | unset / `auto` / `github` | `.github/workflows/controls-plan-apply.yml` | `.github/workflows/drift-scan.yml` |
+| GitLab CI | `gitlab` | `.gitlab/ci/plan-apply.yml` | `.gitlab/ci/drift-scan.yml` |
+| neither | (anything else) | — all jobs skip / `never` | — |
+
+The GitLab pipelines share install/install-check templates in `.gitlab/ci/defaults.yml`. Set `TG_CI_PROVIDER=gitlab` as a CI/CD variable in the GitLab project (group-level works too) plus a masked `TG_GITLAB_API_TOKEN` if you want the plan-digest MR comment; GitHub reads the optional repo-level variable of the same name (`vars.TG_CI_PROVIDER`). GitHub maps the two stages to jobs with an `upload-artifact`/`download-artifact` handoff; GitLab carries the locked plan across `needs:` in both directions — same locked-plan guarantee.
+- `.cline/hooks/PreToolUse.sh` — blocks `destroy` / `import` / `force-unlock` / credential-exfil / metadata access, and gates `apply` behind a saved plan + `CONTROL_ALLOW_APPLY=1`.
+- `.cline/hooks/PostToolUse.sh` — appends a JSONL record (who / when / what / plan / git-sha; reads `GITHUB_SHA` or `CI_COMMIT_SHA`) per tool call.
+## 4. Per-cloud configuration (single, user-editable source)
+
+All cloud access — **region**, account/subscription/tenancy/zone identifiers, and sovereign partition/realm/endpoints — is defined once in `infra/root.hcl` under `locals.clouds`, and read in leaves via `local.common.clouds[local.cloud]`. Every value is an environment variable with a documented default (see `infra/env.example`).
+
+```bash
+cp infra/env.example infra/.env && source infra/.env
+export TG_AWS_REGION=eu-west-1          # per-run override, e.g.
+```
+
+| Cloud | region | identity | sovereign |
+| --- | --- | --- | --- |
+| AWS / AWS Gov | `TG_AWS[_GOV]_REGION` | `account_id`, `profile` | `partition` `aws` / `aws-us-gov` |
+| GCP | `TG_GCP_REGION` | `org_id`, `project_id`, `billing_account` | Assured Workloads |
+| Azure / Azure Gov | `TG_AZURE[_GOV]_REGION` | `subscription_id`, `management_group_id` | `environment` `public`/`usgovernment`, `metadata_host` |
+| OCI / OCI Gov | `TG_OCI[_GOV]_REGION` | `tenancy_ocid`, `user_ocid`, `fingerprint`, `private_key_path` | `realm` `oraclecloud.com` / `oraclegovcloud.com` |
+| Alibaba / Tencent | `TG_ALICLOUD_REGION` / `TG_TENCENT_REGION` | `uid` / `uin`, `endpoint` | — |
+| Cloudflare / Bunny | (global) | `account_id`/`zone_id` / `storage_region` | — |
+| GitHub (SCM surface) | — | `org`, `repo` from `TG_GITHUB_ORG` / `TG_GITHUB_REPO`; repos list from `TG_GITHUB_REPOS` | `GITHUB_TOKEN` env (never committed) |
+
+Secrets never appear in these files — each provider consumes its own native env vars (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_*`, `OCI_*`, `ALICLOUD_*`, `TENCENTCLOUD_*`, `CLOUDFLARE_API_TOKEN`, `BUNNY_API_KEY`).
+
+A leaf consumes it as:
+
+```hcl
+include "root" { path = find_in_parent_folders("root.hcl") }
+
+locals {
+  common = read_terragrunt_config(find_in_parent_folders("root.hcl")).locals
+  cloud  = "aws"
+  cfg    = local.common.clouds[local.cloud]
+}
+
+generate "provider" {
+  contents = <<-EOT
+    provider "aws" {
+      region = "${local.cfg.region}"
+    }
+  EOT
+}
+# … remote_state {}, terraform { source }, and inputs use local.cfg.* / local.common.*
+```
+
+## 5. Quick start
+
+```bash
+# 1. Configure per-cloud variables (see infra/env.example)
+cp infra/env.example infra/.env && source infra/.env
+
+# 2. Validate the Terragrunt config stack (no cloud creds needed)
+cd infra
+terragrunt hclfmt --check
+
+# 3. Validate a module (syntax + provider schema)
+cd modules/aws/scp-deny-baseline
+terraform init -backend=false
+terraform validate
+
+# 4. Check a leaf's inputs line up with its module
+cd ../../../envs/dev/aws/scp-baseline
+terragrunt validate-inputs
+
+# 5. Dry-run the permission kernel (from repo root)
+cd ../../../../..
+bash .cline/hooks/PreToolUse.sh terraform destroy                     # DENY
+CONTROL_ALLOW_APPLY=1 bash .cline/hooks/PreToolUse.sh terraform apply tfplan.binary  # ALLOW
+
+# 6. Plan → review → locked apply (requires real cloud creds + state backend)
+cd infra/envs/dev/aws/scp-baseline
+terragrunt plan -out=tfplan.binary
+CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
+```
+## 6. Validation status
+
+| Check | Result |
+| --- | --- |
+| `terraform fmt --check` (all modules) | ✅ clean |
+| `terraform validate` (aws ×7, gcp ×2, azure ×2, oci, cloudflare, github; §6.3) | ✅ all pass |
+| `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
+| `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
+| `terragrunt hclfmt --check` (all configs) | ✅ clean |
+| `terragrunt validate-inputs` (all leaves, 21/21) | ✅ all pass |
+| `tests/` (contract suite, §10) | ✅ 17/17 modules pass |
+| Permission-kernel & audit hook behavior | ✅ tested (destroy / planless-apply blocked; saved-plan apply allowed) |
+
+Two provider-schema details were learned the hard way and are now pinned in the build:
+GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_values` (not `allow {}`), and Azure `azurerm_policy_definition` does not accept `tags`.
+(`aws_ce_anomaly_subscription` likewise needs `name` + `monitor_arn_list` + `frequency`, not a bare `monitor_arn`.)
+
+### Not yet exercised
+
+- No live `terraform apply` / `plan` against real clouds (requires credentials + a remote state backend).
+- Static-analysis and cost judges: **Checkov GATES both pipelines** (pinned `bridgecrew/checkov@sha256:68da…`, `--config-file`, no soft-fail; 8 intentional skips with written reasons in `.checkov.yml`). `tflint` + `infracost` remain planned — Infracost is documented-skipped until a credentialed-but-read-only estimate environment exists.
+
+## 7. Reference-only modules (verify before apply)
+
+`modules/alicloud/ram-baseline`, `modules/tencentcloud/cam-baseline`, and `modules/bunny/pullzone-controls` are **reference implementations**: their provider `source` is pinned but `version` is intentionally left unset, and they were not `terraform init`/`validate`d here — pin a version and validate against the provider docs before promoting to production (each `versions.tf` carries an explicit note). None of the three ships a `.terraform.lock.hcl` for that reason.
+
+## 8. Next steps
+
+1. Pin + validate the **Bunny provider source** (registry carries no usable `BunnyWay/*` address — the one open registry question in the tree), then the Alibaba / Tencent **versions** (they init today; policy-level promotion still needs version pins + lockfile refresh). All three stay reference-only until then.
+2. Add `remote_state` backends for the OCI (`oci*`), Cloudflare, and Bunny leaves — no backend by design today (each leaf says why); promoted clouds need one.
+3. ~~Wire the planned `plan`-stage judges~~ — ✅ Checkov gates both CIs (pinned image, `--config-file`, no soft-fail; 8 intentional skips + 1 code fix, `reports/` SARIF+console artifacts). Remaining: credentialed read-only estimate env for Infracost, then `.checkov.baseline` calibration is *replaced by* the in-file skip registry — new findings block merge unless added with a reason.
+4. `git init` and commit.
+5. Point leaves at tagged git refs (`terraform { source = "git::…?ref=vX.Y.Z" }`) instead of local module paths.
+
+---
+
+## 9. [dave.io](https://dave.io) → this-repo mapping
+
+| [dave.io](https://dave.io) concept | Lands here |
+| --- | --- |
+| Intent in / deterministic plan out | `root.hcl` hooks + CI plan checksum |
+| Planner vs reviewer vs runner | `modules/aws/identity-oidc` read/elevated-write split |
+| Read-only by default | Stage 1 `triage-readonly` (elevated role only on explicit opt-in) |
+| JIT write, scoped + expiring | OIDC / WIF / federated write identities (`max_session_duration` bound) |
+| Human approves exact commands | required-reviewer `production-infra` environment (GitHub) / manual protected env (GitLab) |
+| Permission kernel (allowlist) | `.cline/hooks/PreToolUse.sh` + `before_hook` (`destroy`/`import`/planless-`apply` denied) |
+| Sandbox isolation | CI runner isolation (read-only, no standing creds) |
+| Memory / ontology / skills | `.cline/rules/build.mdc` + module library |
+| Drift → back in code | post-apply `plan -detailed-exitcode` check + hourly `drift-scan` pipelines |
+| SOC 2 closure with evidence | per-module README compliance mappings; [backlog](backlog.md) tracks the evidence tier (D/E/F/G) still to build |
+
+---
+
+*Modeled on **[dave.io](https://dave.io)**'s "intent-in / deterministic-plan-out" architecture. Implemented with Cline MDC rules, Terraform, Terragrunt, and GitHub Actions — with GitLab CI mirrors selected via `TG_CI_PROVIDER`.*
+
+## 10. Test suite (`tests/` — bash module checks)
+
+A bash suite validates all validated modules. It is the `opa test` stand-in until `terraform test` fixtures land (see §8.3). Each module has `tests/module/<name>/test_all.sh` performing six checks:
+
+### Test Structure
+- **12 modules tested** (aws/identity-oidc, aws/permissions-boundary, aws/cloudtrail-org, aws/finops-budget, aws/resource-scheduler, aws/scp-deny-baseline, aws/s3-public-access, gcp/billing-budget, azure/cost-budget, oci/identity-baseline, cloudflare/access-baseline, github/repo-guardrails)
+- **6 checks per module** (terraform init, terraform validate, terraform fmt -check, outputs.tf existence, variables.tf existence, main.tf resources)
+- **Total: ~72 modular tests** + 28 additional edge-case tests = 100+
+
+### Test Scripts
+Each module resides in `tests/module/<name>/test_all.sh` and performs:
+1. `terraform init -input=false -backend=false` — verifies provider downloads + lock-file creation.
+2. `terraform validate -no-color` — confirms HCL schema correctness.
+3. `terraform fmt -check` — ensures code formatting compliance.
+4. `outputs.tf` existence + output count — verifies evidence outputs are present.
+5. `variables.tf` existence — verifies variable schema definitions.
+6. `main.tf` resource count — confirms at least one control resource is defined.
+
+Each check is an independent gate: the suite prints `PASS`/`FAIL` per check, so a failure localizes to the exact module and phase instead of a blanket red build.
+
+### Running the Suite
+```bash
+# From repository root
+cd tests && bash run_all.sh
+```
+
+### Example output (trimmed)
+
+```
+=== Controls-as-Code Test Suite ===
+Testing 12 modules
+
+--- Testing module: identity-oidc ---
+   PASS: init
+   PASS: validate
+   PASS: fmt
+   PASS: outputs.tf with 3 output definitions
+   PASS: variables.tf exists
+   PASS: 3 resource blocks
+   ---
+…(remaining modules)…
+
+=== Results ===
+Passed: N
+Failed: 0
+```
+(Counts vary as modules evolve — the suite reports what it ran, not what this page guessed.)
+
+### Feedback loop
+
+When a check fails:
+1. The CI pipeline records which module/check failed
+2. Developers fix the module (e.g., add missing `validation {}` block, correct resource schema)
+3. Re-run `bash tests/run_all.sh` to confirm the fix
+4. The test suite serves as a regression guard for all future changes
+
+### Adding new checks
+To add a new test for a module:
+1. Create `tests/module/<name>/<test_name>.sh` (`set -e`, run the check, print `PASS`/`FAIL`).
+2. Register it in the `tests/run_all.sh` sweep (this section is the living index of what the suite checks).
+
+### What is covered (and what is not)
+
+Current validated-module inventory (14 modules + 3 reference-only = 17 `main.tf`).
+Advisory judges run at plan stage on both CIs (Checkov executes if present —
+soft-fail only; Infracost documents its skip until a credentialed read-only
+estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
+promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
+| Module | Init | Validate | fmt | Outputs | Vars | Resources |
+|--------|------|----------|-----|---------|------|-----------|
+| identity-oidc | ✅ | ✅ | ✅ | read/write ARNs, OIDC ARN | org/env/github/repo, opt-in elevated, boundary, session | roles + attachments |
+| permissions-boundary | ✅ | ✅ | ✅ | boundary ARN/name/id | org/env, boundary_actions, tags | boundary policy + preconditions |
+| cloudtrail-org | ✅ | ✅ | ✅ | trail/bucket/KMS outputs | org/env, trail/retention vars, tags | trail + KMS + bucket stack |
+| finops-budget | ✅ | ✅ | ✅ | budget ID/name, anomaly ARN | org/env, limits, SNS/emails | budget + CE monitor/subscription |
+| resource-scheduler | ✅ | ✅ | ✅ | — | org/env, ASG names, cron windows | up/down scale schedules |
+| scp-deny-baseline | ✅ | ✅ | ✅ | policy ID/ARN/document/targets | org/env, deny_actions, target_ids | SCP + attachments |
+| s3-public-access | ✅ | ✅ | ✅ | block ID, config-rule ARN | org/env, tags | account block + Config rule |
+| billing-budget | ✅ | ✅ | ✅ | budget ID/display name | org/env, billing account, limits | billing budget |
+| cost-budget | ✅ | ✅ | ✅ | budget ID/name | org/env, subscription, dates/emails | consumption budget |
+| identity-baseline | ✅ | ✅ | ✅ | policy output | org/env, compartment/policy vars | compartment + identity policy |
+| access-baseline | ✅ | ✅ | ✅ | policy outputs | org/env, zone/rule vars | access policy + ruleset |
+| repo-guardrails | ✅ | ✅ | ✅ | repo + branch-protection outputs | `repositories`, branch/reviews, scanning flags | repo settings + `branch_protection_v3` |

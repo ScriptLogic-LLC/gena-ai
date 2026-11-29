@@ -1,0 +1,315 @@
+---
+description: "Build rules for a multi-cloud Controls-as-Code engine on Terraform + Terragrunt. Gives every benefit of OPA/Rego (declarative, deny-by-default, deterministic, testable, auditable, decoupled policy) expressed in HCL instead of Rego, spanning AWS, AWS GovCloud, OCI, OCI GovCloud, Cloudflare, Bunny.net, GCP, Azure, Azure Gov, Alibaba and Tencent. Embeds dave.io principles: intent-in/deterministic-plan-out, read-default, JIT write, human-in-the-loop, BYOC."
+alwaysApply: false
+enabled: true
+version: 1.0.0
+updatedAt: 2026-11-26T00:00:00.000Z
+provider: ""
+---
+
+# build.mdc — Multi-Cloud Controls-as-Code (Terraform + Terragrunt)
+
+## 0. North Star
+
+We treat **Terraform HCL as the policy language** and **Terragrunt as the policy scoping + enforcement orchestration layer**. This replaces a dedicated OPA/Rego engine with the tooling infra teams already run, while preserving every property that makes OPA/Rego attractive:
+
+- **Declarative, not imperative** — we describe the *desired* control state; Terraform reconciles it.
+- **One language everywhere** — one HCL codebase governs 11 cloud surfaces; no per-cloud policy DSL.
+- **Deny-by-default / fail-closed** — the "default allow" of a fresh cloud account is the enemy; every control ships as an explicit deny/guardrail.
+- **Deterministic** — a plan is a byte-for-byte artifact; applying a saved plan cannot improvise.
+- **Policy is code** — versioned in Git, reviewed in PRs, diffable, revertible.
+- **Policy decoupled from application code** — controls live in their own modules, consumed by reference.
+- **Testable** — `validate`, `plan`, `test`, `tflint`, `tfsec`, `checkov` replace `opa test`/`conftest`.
+- **Auditable** — every decision leaves a plan artifact, a Git commit, and a native cloud audit trail.
+
+A "control" in this project is **any cloud-native authorization/governance object codified in HCL**: IAM/SCP/RAM/CAM policy, Organization Policy constraint, Azure Policy definition + assignment, OCI policy/compartment, Cloudflare access policy, Bunny edge rule. We lean on each cloud's *native* policy engine and let Terraform be the single source of truth that writes it.
+
+---
+
+## 1. The OPA/Rego benefit map (what we are replacing, and how)
+
+| OPA / Rego concept | Terraform / Terragrunt equivalent |
+| --- | --- |
+| `package` (namespacing) | module path + `<provider>_<resource_type>` |
+| `deny` rules (fail-closed) | SCP/service-control `Deny`, GCP Org Policy / IAM deny, Azure Policy `deny`, OCI policy `deny`, conditional deny resources |
+| `allow` rules (least privilege) | IAM allow policies, role bindings, access rules, permission sets |
+| `default deny` root | Remove `FullAWSAccess` root SCP; deny-* baseline; empty-allow network SG default |
+| `input` / `data.json` | `.tfvars`, Terragrunt `inputs`, Terraform `data` sources (actual state) |
+| policy vs data separation | modules hold policy; `tfvars`/`inputs` hold per-env data |
+| `opa test` / `conftest test` | `terraform test`, `terraform validate`, `tflint`, `tfsec`, `checkov`, Terratest |
+| `opa eval` (ad-hoc/REPL) | `terraform console`, `plan -target`, `state pull` |
+| schema validation | variable `type` + `validation {}`, `precondition`/`postcondition`, provider `custom_condition_blocks` |
+| Rego built-ins / functions | Terraform built-in functions + provider `data` lookups |
+| bundle / OCI registry (`opa push`) | pinned module versions + Provider Lock File (`.terraform.lock.hcl`) |
+| decision logs | plan artifacts, Git history, cloud audit trails (CloudTrail, Activity Log, CloudAudit, ActionTrail, Config) |
+| deterministic evaluation | pinned providers, lock file, `apply` a saved plan, `-refresh=false` |
+| concurrent/parallel eval | `terragrunt run-all plan/apply` DAG (dependency graph between modules) |
+
+**Religion of the project:** the above table is the contract. If a new control cannot express itself as a declarative HCL resource with a reviewed plan, it is not a control — it is a scripted side-effect, and it must be routed through the permission-kernel hook (Section 6), never applied ad hoc.
+
+## 2. dave.io principles that MUST shape every control build
+
+Modeled on dave.io's "Intent in, deterministic plan out" pipeline. These are non-negotiable build invariants:
+
+1. **Three actors, no overlap of privilege.** The *planner* (agent/engineer) holds read-only identity and writes the plan only. The *reviewer* (human cloud engineer) is the only one who can approve/edit/reject and holds no write credentials. The *runner* (CI machine) holds the just-in-time write identity and can **only** execute the approved plan. Build your identities to enforce this split (Section 5).
+2. **Read-default, writes just-in-time.** Every cloud account gets a standing read/audit identity. Write credentials exist only for one approved plan, are scoped to the plan's resources, and expire when the run ends.
+3. **The deterministic gate.** A plan is locked before review: exact files + exact commands, in order. `terraform plan -out=tfplan.binary` → commit its SHA-256 → `terraform apply tfplan.binary`. Never `apply` interactively; the runner can add nothing at run time.
+4. **Permission kernel (allowlist).** A kernel layer sits between the runner and each cloud CLI/API; anything outside the allowlist is refused before it reaches the provider. In Terraform terms this is: curated provider scopes, explicit deny resources first, and Terragrunt `before_hook` gating.
+5. **Test before you see a plan (simulator + judges).** Every control passes 4 judges before human review: **impact, security, cost, compliance** (map: `terraform plan` = impact; `tfsec`/`checkov` = security; `infracost`/budget policies = cost; SOC2/CIS policy checks = compliance).
+6. **Audit every step.** Who asked, who approved, what ran — linked to the plan. Keep plan files + `type = "plan"` digests + cloud trail events.
+7. **Harness, not just code.** Controls live inside a harness: **memory** (org/team/personal conventions; narrower scope wins on conflict), **ontology** (a graph of accounts → compartments/projects/subscriptions → controls), **skills** (small tested control recipes), **prompts** (only what's benchmarked), **tools** (pinned provider CLIs in an ephemeral sandbox).
+8. **BYOC data plane.** Execution runs inside the customer's own boundary (your VPC/account), never shipping infra context to a vendor cloud. Remote state, plan artifacts, and lock tables all live in the governed environment, under its own retention/encryption.
+9. **Drift = put changes back in code.** Any hand-made cloud change is detected by `plan`/Config/CloudGuard/org-policy and reconciled back into HCL or flagged as a violation — never silently accepted.
+10. **Close the control with evidence.** Every control maps to a framework control (SOC 2, ISO 27001, HIPAA, GDPR, NIST 800-53, CIS) and attaches evidence (the assignment resource + its plan + audit log) — SOC 2 closure is a first-class output, not an afterthought.
+
+## 3. The Cloud Control Matrix (11 surfaces)
+
+Rules for authoring controls per provider: the provider source to pin, the native policy surfaces to codify, the deny/guardrail primitives, and sovereign/partition notes. All assume a pinned provider block (Section 5).
+
+### 3.1 AWS (`hashicorp/aws` + `hashicorp/awscc`)
+- **Ephemeral access:** OIDC → STS, never static keys. Use `awscc` for Cloud Control API where a service lacks a first-class resource.
+- **Org-level guardrails (highest precedence, build first):**
+  - Service Control Policies — `aws_organizations_policy` (`SERVICE_CONTROL_POLICY`). Remove `FullAWSAccess` from the root; explicit-deny `iam:*`, `s3:DeleteBucket`, `organizations:LeaveOrganization`, `kms:ScheduleKeyDeletion`, `sts:*`.
+  - Resource Control Policies (RCP) + `TAG_POLICY`, `BACKUP_POLICY`, `AISERVICES_OPT_OUT_POLICY`, declarative policies.
+- **Identity/permission:** `aws_iam_policy`, `aws_ssoadmin_permission_set` (+ inline), permission boundaries, `aws_iam_access_analyzer`.
+- **Detective/preventive:** `aws_config_config_rule` (+ conformance packs), `aws_guardduty_detector`, `aws_securityhub_*`, `aws_s3_bucket_public_access_block` / `aws_s3_account_public_access_block`, KMS key policies, `aws_vpc_endpoint_policy`.
+- **Cost:** `aws_budgets_budget` + `aws_budgets_budget_action`.
+- **Audit:** `aws_cloudtrail` org trail + CloudWatch logs; each control attaches its Config/CloudTrail event + plan.
+
+### 3.2 AWS GovCloud (US) — partition `aws-us-gov`
+- Same provider; **never hardcode `aws` partition.** Resolve via `data "aws_partition"` / `aws_region` / `aws_caller_identity`. ARNs `arn:aws-us-gov:...`; endpoints `*.us-gov.amazonaws.com`; regions `us-gov-west-1`, `us-gov-east-1`.
+- SCPs/IAM/Config/GuardDuty/SecurityHub apply but with **narrower service parity** — feature-flag each resource; probe availability with `data` sources at plan time.
+- Target: FedRAMP High / DoD IL4-IL6 / ITAR. Tag `data-classification` + `cmu`. State/buckets/KMS stay in the same partition.
+
+### 3.3 Oracle Cloud Infrastructure (`oracle/oci`)
+- **Tenancy is the policy boundary.** Codify `oci_identity_compartment`, `oci_identity_policy` (`allow`/`deny` + `where`), `oci_identity_tag_namespace` + `oci_identity_tag_default` (mandatory tags), `oci_identity_dynamic_group` (no static keys).
+- **Network/asset:** `oci_core_security_list`, `oci_core_network_security_group` + `oci_core_nsg_security_rule` (fail-closed), `oci_vault`/`oci_kms_vault` + `oci_kms_key`.
+- **Preventive/detective:** `oci_cloud_guard_*` (detectors, responders, targets), `oci_bastion_bastion`.
+- Nuance: `oci_identity_policy` is attach/allow style; enforce deny-by-default via least-privilege compartments + `where` conditions (region, operation, tag scope).
+
+### 3.4 Oracle GovCloud (OCI for U.S. Government / DISA IL5)
+- Separate realm: gov endpoints (`oraclegovcloud.com` realm; gov regions). Configure the `oci` provider with the gov endpoint explicitly; never point gov tenancy owners at commercial endpoints.
+- Same policy/compartment surfaces but **separate tenancy + identity domain**; assume narrower regional service availability, pin regions via variables.
+- Target: FedRAMP High / DISA IL5. Tag `impact-level`, `data-classification`, `system-owner`.
+
+### 3.5 Google Cloud (`hashicorp/google` + `hashicorp/google-beta`)
+- **Org Policy is the Rego-deny substitute.** Codify constraints as `google_org_policy_policy`: `iam.disableServiceAccountKeyCreation`, `compute.requireShieldedVm`, `storage.uniformBucketLevelAccess`, `iam.allowedPolicyMemberDomains`, `locations.*` (region lockdown), `compute.restrictVpcPeering`. Use `google-beta` for preview constraints.
+- **IAM deny policies:** `google_iam_deny_policy` (deny `roles/iam.serviceAccountAdmin`, `storage.buckets.delete`) — the explicit fail-closed layer.
+- **Scope/enforcement:** `google_folder`/`google_project` + `google_folder_organization_policy`/`google_project_organization_policy`.
+- **Perimeter:** `google_access_context_manager_service_perimeter` (VPC-SC), `google_compute_firewall_policy` (hierarchical).
+- **Identity:** Workload Identity Federation (`google_iam_workload_identity_pool`) for keyless GitHub OIDC; disable SA keys org-wide.
+- **Audit:** `google_*_iam_audit_config` (Admin Activity + Data Access). No sovereign "Gov" partition — use Assured Workloads + `locations` policies.
+
+### 3.6 Azure (`hashicorp/azurerm` + `hashicorp/azuread`)
+- **Azure Policy = richest native engine.** `azurerm_policy_definition` (effects `deny`, `deployIfNotExists`, `audit`, `denyAction`) → group into `azurerm_policy_set_definition` (initiatives) → enforce via `azurerm_subscription_policy_assignment` / `azurerm_management_group_policy_assignment`. Prefer `denyAction` for privileged mutations.
+- **Scope hierarchy:** `azurerm_management_group` → subscriptions → resource groups; assign at management group so children inherit.
+- **RBAC:** `azurerm_role_definition` + `azurerm_role_assignment`; `azuread_*` for conditional access/directory.
+- **Locks & CMEK:** `azurerm_management_lock` (CanNotDelete/ReadOnly), `azurerm_key_vault_key`.
+- **Audit:** `azurerm_monitor_diagnostic_setting` + `azurerm_*_policy_remediation` for `deployIfNotExists`.
+
+### 3.7 Azure Gov (Azure Government)
+- Set `azurerm` provider `environment = "usgovernment"` + `metadata_host`; endpoints `*.usgovcloudapi.net`. Management groups + Policy identical in shape, but **service/built-in-definition parity differs** — consume `data "azurerm_policy_definition"` and feature-flag per environment.
+- `azuread` points at the government identity directory (AAD for Government / GCC High, separate `.us` tenant).
+- Target: FedRAMP High / DoD IL4-IL5 / CJIS. Mirror `impact-level`, `data-classification` tags.
+
+### 3.8 Alibaba Cloud (`aliyun/alicloud`)
+- **Control surface = RAM + Resource Directory.** `alicloud_ram_policy`, `alicloud_ram_role`, `alicloud_ram_role_policy_attachment` (least privilege, never `Aliyun*FullAccess`), and `alicloud_resource_manager_folder` + `alicloud_resource_manager_control_policy` (SCP-equivalent, deny-must-win).
+- **Detective/compliance:** `alicloud_config_*` (Cloud Config rules), `alicloud_actiontrail_trail` (org-wide audit), `alicloud_kms_key`.
+- **Network defaults:** `alicloud_security_group` / `alicloud_security_group_rule` fail-closed (explicit ingress only), `alicloud_network_acl`.
+- Pin `endpoint`/`region` via variables; China (`cn-*`) vs international (`ap-*`,`us-*`) differ. GovCloud variants sit under a separate sovereign partition — isolate to a distinct provider block.
+
+### 3.9 Tencent Cloud (`tencentcloudstack/tencentcloud`)
+- **Control surface = CAM + CloudAudit + Organization.** `tencentcloud_cam_policy`, `tencentcloud_cam_role`, `tencentcloud_cam_user_policy_attachment`, `tencentcloud_cam_group_policy_attachment` (least privilege, never `Qcloud*FullAccess`), org SCP-style controls via `tencentcloud_organization_*`.
+- **Audit:** `tencentcloud_audit` (CloudAudit) at root scope; **KMS:** `tencentcloud_kms_key`.
+- **Network defaults:** `tencentcloud_security_group` / `tencentcloud_security_group_rule` fail-closed.
+- Regions zone-coded (`ap-guangzhou`, `ap-singapore`); pin via variables; sovereign/mainland partition differs from international — isolate provider blocks.
+
+### 3.10 Cloudflare (`cloudflare/cloudflare`)
+- **Zero Trust Access = authorization engine.** `cloudflare_zero_trust_access_policy` / `cloudflare_access_application` with `decision = "deny"` default + explicit allow policies (identity-aware, not network-only). `cloudflare_zone_lockdown` for IP/URL lockdown.
+- **API Shield + WAF:** `cloudflare_ruleset` (custom/WAF/rate-limit), `cloudflare_api_shield` (schema validation), Page Shield.
+- **Edge security defaults:** `cloudflare_zone_settings_override` (always SSL, TLS >= 1.2, HSTS), `cloudflare_teams_rule` (gateway DNS/HTTP egress), `cloudflare_tunnel` (no public ingress).
+- **Least-privilege tokens:** `cloudflare_api_token` scoped per-zone; never the global API key.
+
+### 3.11 Bunny.net (`BunnyWay/terraform-provider-bunny`)
+- **Edge/security config = the control surface.** `bunny_pullzone` with edge-rule blocks (allow/deny, hotlink protection, referrer/UA allowlists, token auth, perma-cache), `bunny_storage_zone`, origin-shield controls.
+- **Network controls:** IP allow/deny at the edge rule to fail-closed public exposure; WAF/rate-limit where available.
+- No IAM policy engine here — treat each edge rule as an explicit "deny unless allowed" control; drive via a `data`-sourced allowlist in `tfvars` so policy stays decoupled. Pin the provider by explicit `source` (community/verified registry provider).
+
+### Matrix summary (memorize this shape)
+
+| Surface | Provider | Deny/guardrail primitive | Identity | Audit/evidence |
+| --- | --- | --- | --- | --- |
+| AWS | hashicorp/aws | SCP + RCP + Config rules | IAM OIDC/STS | CloudTrail + Config |
+| AWS Gov | hashicorp/aws (aws-us-gov) | SCP (partition) | IAM OIDC/STS | CloudTrail |
+| OCI | oracle/oci | identity policy + Cloud Guard | dynamic groups | Audit service |
+| OCI Gov | oracle/oci (gov realm) | identity policy | dynamic groups | Audit service |
+| GCP | hashicorp/google(-beta) | Org Policy + IAM deny | WIF | Cloud Audit Logs |
+| Azure | hashicorp/azurerm | Policy deny/denyAction | Managed Identity | Activity Log |
+| Azure Gov | azurerm (usgovernment) | Policy deny/denyAction | Managed Identity | Activity Log |
+| Alibaba | aliyun/alicloud | control policy + Config | RAM | ActionTrail |
+| Tencent | tencentcloudstack/tencentcloud | CAM + Organization | CAM | CloudAudit |
+| Cloudflare | cloudflare/cloudflare | Access deny + ruleset | scoped tokens | Audit Logs |
+| Bunny | BunnyWay/…/bunny | edge rules (deny-default) | scoped tokens | — |
+
+## 4. Repository layout & Terragrunt architecture
+
+Terragrunt is the **scoping and enforcement** layer: DRY config, per-account/per-region hierarchy, and the hooks that gate plan→apply. Canonical layout (as built — `root.hcl` owns conventions + hooks; each leaf owns its backend + provider + source + inputs):
+
+```text
+infra/
+├── root.hcl                                # ROOT: conventions, per-cloud vars (locals), mandatory tags, hooks.
+│                                           # NOTE: root.hcl owns NO remote_state/backend block (see Rules).
+├── modules/                                # the policy library (reusable controls)
+│   └── <provider>/<control>/               # e.g. aws/scp-deny-baseline, gcp/org-policy-baseline
+│       ├── main.tf variables.tf versions.tf [outputs.tf] README.md
+│       └── .terraform.lock.hcl             # committed for every version-pinned module (not for reference-only)
+├── tests/  (repo root, NOT under infra/)   # contract suite: lib/{common,run_module}.sh,
+│                                           # module/<cloud>-<name>.sh ×17, run_all.sh
+├── policy-library/                         # deny/allow policy JSON — reference DATA, not yet consumed by leaves.
+│                                           # Wire via inputs/file() during promotion; schema differs per cloud.
+├── accounts/
+│   └── <cloud>/<account-id>/terragrunt.hcl # boundary leaf: include root + remote_state + generate provider + source + inputs
+└── envs/
+    └── <env>/<cloud-or-surface>/<control>/terragrunt.hcl  # env leaf: same shape; local-path source today
+```
+
+**Rules (ownership, stated once — this replaces any older root.hcl-owns-backend wording):**
+- **Root `root.hcl` owns everything shared _except_ backends**: `generate "provider"` blocks that render a pinned provider config, `locals` for conventions (tags, naming, `TG_CI_PROVIDER`), and the permission-kernel + plan-checksum hooks. Backend ownership is per-leaf: each `remote_state {}` lives in its leaf (S3/GCS/Az Storage), and the no-backend OCI/Cloudflare/Bunny leaves carry the reason in a comment.
+- **There is no `infra/providers/` directory.** Provider pinning lives in each module's `versions.tf` + committed `.terraform.lock.hcl` (absent only for the unpinned reference-only trio: alicloud, tencentcloud, bunny).
+- **Children use `include "root"`**, contribute `remote_state` + `generate "provider"` + `terraform { source }` + `inputs`, and must never re-declare root-owned locals/hooks.
+- **`dependency`** orders cross-cloud controls (e.g. create the OIDC identity providers *before* the roles they feed); the DAG is your concurrency model — `terragrunt run-all plan` parallelizes safely.
+- **`terraform { source }` is a local path today** (`../../../../modules/…`; one leaf keeps a commented `git::…?ref=` example). Promotion target: a **tagged git ref** (`?ref=vX.Y.Z`) — never a mutable branch — so a plan is reproducible (deterministic-gate requirement).
+- **`generate`** blocks are the only place provider/backend are written; keep them tiny and versioned.
+- Separate `envs` (leaf controls) from `accounts` (boundary scaffolding) so a single account can host many environments.
+
+## 5. Policy-as-code patterns (every OPA benefit, expressed in HCL)
+
+1. **Deny-by-default / fail-closed.** Open every new boundary by removing the root "allow all" grant (AWS root SCP, GCP org `Allow *`, Azure "allow all" aside) and shipping an explicit baseline deny module first. A control that *allows* something must be added after the deny baseline exists.
+2. **Policy vs data separation.** Modules export policy shape; `tfvars`/Terragrunt `inputs` supply per-environment data. Never bake env-specific IDs, accounts, or allowlists into module code — drive them as variables or `data` lookups.
+3. **Reusable policy library.** One control = one module with a versioned interface. Mirror OPA's "library" by publishing modules to a registry/git and pinning by `ref`.
+4. **Input validation at the boundary.** Every variable carries a `type`, `default`, `sensitive` (for tokens), and `validation { condition = … error_message = … }`. Add `precondition`/`postcondition` on resources to assert invariants at runtime (e.g. "the SCP must not re-grant FullAWSAccess").
+5. **Determinism.** Pin provider versions in `required_providers`, commit `.terraform.lock.hcl`, pin module refs, and `apply` saved plans. Never allow `-auto-approve` outside the locked runner.
+6. **Testability.** A control is shippable only when it has: `terraform fmt -check` clean, `terraform validate`, an empty/expected `plan`, the `tests/` contract suite green (`bash tests/run_all.sh`), `tflint` clean, and a `terraform test` (or Terratest) asserting the deny/allow outcome. This is the `opa test` equivalent — write it before the resource, not after. The contract suite (14 asserted properties per module: files, fmt, init+validate or reference-only assertion, pin, lockfile, typed vars, env validation, guards, spec linkage) is the standing gate; `terraform test` fixtures are the planned per-resource layer.
+7. **Static-analysis gate.** Planned `plan`-stage judges: Checkov (+ `tflint`) as the "security judge"; Infracost as the "cost judge"; framework checks (CIS/SOC2 policy-as-code rules) as the "compliance judge"; `terraform plan` as the "impact judge" (§2.5). Not yet wired into either pipeline — see §8.
+8. **Audit/decision logs.** Persist the plan artifact (`tfplan.binary`) + its SHA-256 + the Git SHA that produced it. Every apply records who approved (PR), what ran (plan), and the resulting cloud trail events.
+
+### 5.1 Identity model (read/write split — non-negotiable)
+
+- **Standing read identity** per cloud (Viewer/Reader/read-only SA/audit role) is the only long-lived credential; used for investigation and `terraform plan -refresh`.
+- **Ephemeral write identity** minted just-in-time, scoped to the approved plan's resources, and expired at run end — short-lived OIDC: AWS STS `AssumeRoleWithWebIdentity`, GCP Workload Identity Federation, Azure federated credentials, OCI dynamic groups, Alibaba/Tencent OIDC/RAM-STS roles.
+- **Zero static credentials** in repo, CI, or state. Secrets go to a vault / provider's secrets manager and are referenced, never committed.
+- Environment/tier prefix for identities: `triage-readonly` (plan) vs `production-infra` (bounded apply), mirroring the two-stage approval model.
+
+## 6. Control enforcement pipeline (plan → review → locked apply)
+
+This is the dave.io deterministic-gate realized in CI. Model the pipeline as two stages:
+
+**Stage 1 — `triage-readonly` (plan only):**
+1. `terragrunt init` (read-only identity).
+2. `terraform validate` + `fmt -check` + `bash tests/run_all.sh` contract suite (fail on any). Planned additions: `tflint` + Checkov (security) + Infracost (cost) as `plan`-stage judges.
+3. `terragrunt plan -out=tfplan.binary` (or `run-all plan`).
+4. Hash: `sha256sum tfplan.binary > tfplan.sha256`; post both as a PR, with an impact/security/cost/compliance summary (§2.5).
+5. **Permission kernel** (allowlist) runs as a `before_hook`: refuse any command not on the approved list, and refuse destructive verbs (`apply` not in Stage 2 context, `destroy`, `import`, `force-unlock`, `push`).
+
+**Stage 2 — `production-infra` (bounded apply)** — triggered only by required-reviewer approval:
+1. Verify the PR's committed SHA and re-hash `tfplan.binary` match (reject on mismatch).
+2. Mint the JIT write identity scoped to the plan's resource set; no standing write creds.
+3. `terraform apply tfplan.binary` (never `-auto-approve`, never interactive). The runner adds nothing at run time.
+4. `post_hook` re-runs `plan -detailed-exitcode` to detect →0 drift and logs the outcome; if drift, open a remediation PR (put the change back in code).
+5. Verify the result against intent (the control is now readable back via `data`/API) and expire the write identity.
+
+**Terragrunt hook pattern (encode in root `root.hcl`):**
+
+```hcl
+terraform {
+  before_hook "permission_kernel" {
+    commands     = ["apply", "destroy", "import", "state", "force-unlock"]
+    execute      = ["/.cline/hooks/PreToolUse.sh"]   # allowlist gate + destructive-verb block
+    run_on_error = false                             # fail closed
+  }
+  after_hook "plan_checksum" {
+    commands     = ["plan"]
+    execute      = ["sh", "-c", "sha256sum tfplan.binary > tfplan.sha256 && cat tfplan.sha256"]
+  }
+  error_hook "notify" {
+    execute      = ["sh", "-c", "echo 'CONTROL PLAN FAILED' >&2"]   # wire to Slack/PagerDuty/Sentry
+  }
+}
+```
+
+**Rules:** Never run `apply` outside this pipeline; never `destroy` without a mirrored approval flow; never `force-unlock`/`import` by hand — route through a reviewed PR so every mutation is on the record.
+
+## 7. Build guardrails (non-negotiables — fail the build if violated)
+
+1. No static credentials of any kind (Access Keys, SA keys, client secrets, long-lived API tokens, global API keys). OIDC/federated identities only.
+2. No hardcoded secrets or account IDs in `modules/`; they live in `tfvars` (`.gitignore`d) or a secret store and are `sensitive = true`.
+3. Pinned versions everywhere: provider versions, module git refs, Terragrunt + Terraform + `tfsec`/`checkov` versions, and the committed `.terraform.lock.hcl`. Unpinned = unpromotable.
+4. Remote state per account + per coistence boundary, encrypted, locked (S3+DynamoDB / GCS / Az Storage LRS / OCI Object Storage), never local state in CI.
+5. Deny baseline before any allow. Every account/environment imports the deny module first.
+6. Tagging mandatory: see §8. Missing mandatory tags on a governed boundary is a validation error.
+7. `prevent_destroy` (lifecycle) on irreversible controls (KMS keys, buckling buckets, compartments, management groups) + a `before_hook` that blocks `destroy` for those resources.
+8. Draft `plan`-only PRs; `apply` only via the locked runner. No human runs `terraform apply` interactively against a governed boundary.
+9. One review (required reviewer) per plan; the reviewer must be a cloud engineer, not the author and not the runner.
+10. Every control maps to a compliance control (§9) and attaches its evidence artifact in the PR description.
+
+## 8. Naming, tagging & cross-cloud conventions
+
+**Mandatory tags on every control/scoped resource:** `owner`, `cost-center`, `env` (`dev|staging|prod`), `data-classification` (`public|internal|confidential|restricted`), `compliance` (`soc2|iso27001|hipaa|gdpr|fedramp`), plus sovereign marks where required (`cmu`, `impact-level`, `system-owner`). `restricted` or gov data never crosses a partition to a commercial cloud.
+
+**Naming prefix:** `<org>-<cloud>-<env>-<purpose>` (e.g. `acme-aws-prod-scp-deny`, `acme-gcp-prod-orgpolicy-lockdown`, `acme-azg-prod-policy-deny`). Use qualifiers: `azg` = Azure Gov, `awg`/`gc` = AWS Gov, `ocig` = OCI Gov, `gov` where ambiguous.
+
+**Identity naming (ephemeral):** `<org>-<env>-<role>` for read (`...-triagero`) vs write (`...-apply`) roles; the write role must not exist outside an active run.
+
+**Policy resource naming:** name the native policy object the same as its module (`scp-deny-iam`, `orgpolicy-restrict-regions`, `initiative-cis-baseline`) so drift and evidence trace one-to-one back to code.
+
+## 9. Definition of done & compliance evidence
+
+A control is **done** only when ALL hold:
+
+1. Codified in HCL, with a versioned module + pinned `ref`.
+2. `fmt`/`validate`/`plan` clean; `tflint` + `tfsec`/`checkov` zero-critical; `terraform test` asserts the deny/allow outcome.
+3. Deny baseline verified — `plan` on a fresh boundary shows the guardrail, not an open default.
+4. `precondition`/`postcondition` guards in place; `prevent_destroy` on irreversible resources.
+5. Reviewed by a cloud engineer (not the author); plan + SHA-256 attached to the PR.
+6. Applied via the locked runner with a JIT write identity that has since expired.
+7. Read-back verification: `data`/API confirms the control is live.
+8. **Compliance mapping + evidence attached.** Each control declares at least one framework control ID and links its assignment resource, plan digest, and audit event.
+
+**Framework reference (map new controls here):**
+- **SOC 2** — CC6.x (logical/physical access), CC7.x (system ops), CC8.1 (change management), A1.1/A1.2 (logical access), CC1.1-1.5 (control environment).
+- **ISO 27001** — A.5 (policy), A.9 (access control), A.12 (ops security), A.14 (secure dev), A.15 (supplier).
+- **HIPAA** — 164.308 (admin safeguards), 164.312 (technical), 164.314 (org).
+- **GDPR** — Art. 25 (privacy by design), 32 (security of processing).
+- **NIST 800-53** — AC-*, AU-*, SC-*, CM-*, IA-* families; **CIS** benchmark controls (foundational).
+- **FedRAMP / DoD IL** — AC/CM/IA/SC controls under FedRAMP High baselines (gov clouds).
+
+## 10. Anti-patterns & pitfalls (do not do these)
+
+- **Allowing "allow-all" roots.** An SCP `"*"`:`"*"` allow, a GCP org `Allow *`, or an Azure "allow all" assignment defeats fail-closed. Purge them first.
+- **Hardcoding the AWS partition or cloud endpoints.** `arn:aws:...` in GovCloud breaks; always derive via `data "aws_partition"` and per-cloud `environment`/`region` variables.
+- **Assuming parity across sovereign clouds.** Gov/sovereign partitions have fewer regions/services; feature-flag and probe, never assume commercial parity.
+- **`-auto-approve` or interactive `apply`.** Breaks the deterministic gate + audit trail.
+- **Mutable refs.** `?ref=main` or unpinned `latest` provider breaks reproducibility and the plan-checksum gate.
+- **Local/committed state.** State holds the materialized truth of controls; keep it remote, encrypted, locked, and out of git.
+- **Baking data into modules.** Hardcoded account IDs/allowlists make the "policy library" unreusable and kill the policy/data separation.
+- **Ignore-drift bias.** Hand-edited cloud changes silently stay; enforce `plan -detailed-exitcode` post-apply and reconcile back to code.
+- **Cross-partition links.** Commercial state/buckets/keys referencing GovCloud (or vice versa) — forbidden.
+- **Treating edge/CDN (Cloudflare/Bunny) as stateless.** Their rules are controls too; version, review, and deny-by-default them like any IAM policy.
+
+## 11. dave.io → this-build mapping (source of truth)
+
+| dave.io concept | Where it lands in this build |
+| --- | --- |
+| Intent in / deterministic plan out | §2.3 deterministic gate; §6 locked plan + SHA-256 |
+| Planner vs reviewer vs runner | §2.1 three actors; §5.1 read/write identity split |
+| Read-only by default | §5.1 standing read identity; Stage 1 `triage-readonly` |
+| Just-in-time write, scoped + expiring | §5.1 ephemeral OIDC write identity |
+| Human approves exact commands | §2.5 four judges + §6 required-reviewer gate |
+| Permission kernel (allowlist) | §6 `before_hook` permission kernel + §7 guardrails |
+| gVisor / ephemeral sandbox | CI runner isolation (read-only, cap-drop, no lasting creds) |
+| Memory / ontology / skills | §2.7 harness (org conventions, account→control graph, tested control modules) |
+| Drift detection → back in code | §6 Stage 2 drift check; §10 reconcile-to-code rule |
+| SOC 2 control closure w/ evidence | §9 done-definition + framework mapping |
+| BYOC data plane inside your VPC | State, plan artifacts, lock tables, KMS all inside the governed boundary (§7.4, §3.2) |
+
+**Closing command posture.** When building a control, always order work as: (1) confirm boundary + partition, (2) deny baseline, (3) least-privilege allow, (4) validation/`precondition`, (5) tests + judges, (6) plan → PR → locked apply, (7) drift check, (8) attach compliance evidence. Deviation from this order is a build failure.

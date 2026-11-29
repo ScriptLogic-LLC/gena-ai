@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:base"
+  ],
+  "prHourlyLimit": 3,
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "bridgecrew/checkov",
+        "aquasec/trivy",
+        "returntocorp/semgrep",
+        "trufflesecurity/trufflehog"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "labels": [
+        "devsecops",
+        "digest-update"
+      ],
+      "commitMessagePrefix": "deps(devsecops):",
+      "groupName": "devsecops scanner images"
+    },
+    {
+      "matchPackageNames": [
+        "hashicorp/terraform",
+        "gruntwork-io/terragrunt",
+        "terraform-linters/tflint"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": false,
+      "labels": [
+        "iac",
+        "toolchain"
+      ],
+      "commitMessagePrefix": "deps(iac):",
+      "groupName": "iac toolchain"
+    }
+  ],
+  "platform": "github",
+  "timezone": "UTC",
+  "labels": [
+    "renovate"
+  ],
+  "pinDigests": true,
+  "stabilityDays": 0
+}

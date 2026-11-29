@@ -1,0 +1,321 @@
+---
+description: "AWS API expansion rules for the gena-ai Controls-as-Code engine. Defines how we continuously expand Terraform coverage of AWS through hashicorp/aws, hashicorp/awscc day-one support, provider release tracking, composable modules, version pinning, CI linting, CLI setup, and compliance evidence."
+reference_hierarchy: high
+alwaysApply: false
+enabled: true
+version: 1.0.0
+updatedAt: 2026-11-29T00:00:00.000Z
+globs:
+  - "infra/modules/aws/**/*.tf"
+  - "infra/modules/aws/**/*.md"
+  - "infra/envs/**/aws*/**/terragrunt.hcl"
+  - "infra/accounts/aws/**"
+provider: "hashicorp/aws"
+---
+
+# aws_api_expand.mdc — Ever-Expanding AWS Terraform Coverage
+
+## North Star
+
+gena-ai grows AWS coverage continuously without destabilizing existing AWS stacks. Track upstream provider releases and AWS API launch signals, admit new coverage through composable versioned modules, expose choices through Terragrunt leaves and the CLI, validate with formatting, schema validation, linting, planning, contract tests, and compliance mapping, then pin providers and lockfiles before promotion.
+
+If a capability cannot be represented as declarative HCL with pinned providers, a reviewed plan, and compliance evidence, it is not yet a control.
+
+## 1. Source-of-Truth Architecture
+
+### Providers
+
+| Provider | Role | Default usage |
+|---|---|---|
+| `hashicorp/aws` | Baseline provider | Mature resources, community conventions, production controls |
+| `hashicorp/awscc` | Day-one expansion provider | New Cloud Control API resources and arguments |
+
+Rules:
+
+- Keep `hashicorp/aws` as the foundation for mature services.
+- Use `awscc` only when the resource is unavailable in `aws` or same-day support materially improves control coverage.
+- Do not duplicate one managed object across both providers.
+- Prefer Terraform-native resources over raw API calls or provider plugins.
+- Never create controls through ad hoc scripts.
+
+### Provider and lockfile policy
+
+Each module must pin providers in `versions.tf`, generally use `terraform.required_version = ">= 1.6.0"`, use minor constraints such as `hashicorp/aws ~> 5.0`, and commit `.terraform.lock.hcl`. Do not widen constraints merely to silence local initialization. Renovate or Dependabot may propose upgrades, but a human reviews lockfile diffs and behavior before merge.
+
+### Current mapping
+
+```text
+infra/
+├── modules/aws/
+│   ├── scp-deny-baseline/
+│   ├── identity-oidc/
+│   ├── permissions-boundary/
+│   ├── cloudtrail-org/
+│   ├── finops-budget/
+│   ├── resource-scheduler/
+│   ├── s3-public-access/
+│   ├── account-baseline/
+│   └── eks-baseline/
+├── envs/
+│   ├── dev/aws/<control>/terragrunt.hcl
+│   ├── prod/aws/<control>/terragrunt.hcl
+│   └── prod/aws-gov/<control>/terragrunt.hcl
+└── accounts/aws/<account-id>/terragrunt.hcl
+```
+
+Every module uses `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, `README.md`, and `.terraform.lock.hcl`. Every leaf includes `root`, declares remote state, generates the provider, sets the module source, supplies inputs, and declares dependencies when ordering matters.
+
+## 2. Provider Release Tracking
+
+### Signals
+
+Track all of:
+
+- `hashicorp/terraform-provider-aws` GitHub releases.
+- `hashicorp/terraform-provider-awscc` releases.
+- AWS What's New and AWS service blogs.
+- AWS SDK or Botocore changelogs.
+- Terraform Registry documentation.
+
+Recommended feeds are GitHub Watch → Custom → Releases for both providers, the AWS provider Atom feed, and AWS What's New RSS/blog.
+
+### Classify release notes
+
+| Class | Meaning | Action |
+|---|---|---|
+| `NEW RESOURCE` | New managed AWS resource | Evaluate a new control module |
+| `NEW DATA SOURCE` | New lookup or evidence path | Evaluate policy, drift, or evidence use |
+| `ENHANCEMENT` | New argument/block/attribute | Evaluate an optional variable |
+| `NOTE` | Behavior or documentation change | Check validation/security impact |
+| `BREAKING CHANGE` | Removed or changed behavior | Require a migration path |
+| `DEPRECATED` | Existing control may become unsupported | Track replacement and deadline |
+
+### Automated provider PRs
+
+The bot PR should include exact source/version changes, release notes, lockfile diff, breaking-change classification, and migration notes.
+
+Required checks:
+
+```bash
+terraform fmt -check -recursive .
+terragrunt hclfmt --check
+terragrunt validate-inputs
+terraform validate
+tflint --init
+tflint --module infra/modules/aws/<control>
+checkov -d infra/modules
+bash tests/run_all.sh
+terragrunt run-all plan -out=tfplan.binary
+terragrunt run-all plan -detailed-exitcode -refresh-only
+```
+
+Expected outcome: no formatting or validation errors, no critical lint findings, no test regression, and no unexpected drift.
+
+## 3. Day-One Coverage With `awscc`
+
+Use `awscc` when AWS recently launched a resource or option, `hashicorp/aws` has no equivalent, same-day control coverage is useful, and Cloud Control cleanly represents the desired control. Do not use it when a mature `hashicorp/aws` resource or standardized module already exists.
+
+```hcl
+terraform {
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    awscc = { source = "hashicorp/awscc", version = "~> 1.0" }
+  }
+}
+```
+
+Never manage the same logical object with both providers. When `hashicorp/aws` gains a mature equivalent, compare schema and lifecycle behavior, migrate in a reviewed PR, use documented import migration where applicable, and record rollback considerations in the README.
+
+## 4. AWS API Discovery
+
+Use primary sources in this order:
+
+1. AWS What's New.
+2. AWS service documentation.
+3. AWS SDK or Botocore changelogs.
+4. Terraform provider issues and Registry documentation.
+5. AWS Cloud Control API documentation.
+
+For every candidate capability, record official API and provider links, determine `awscc` support, determine `hashicorp/aws` support, create a backlog entry, and implement only after a provider schema is verified.
+
+
+## 5. Repository Expansion Model
+
+### Granular state
+
+Split state by service boundary and lifecycle instead of one monolithic state file. Examples:
+
+```text
+infra/envs/dev/aws/identity-oidc/
+infra/envs/dev/aws/cloudtrail-org/
+infra/envs/dev/aws/account-baseline/
+infra/envs/dev/aws/eks-baseline/
+```
+
+Each leaf owns one control family and its remote-state key.
+
+### Composable modules
+
+Create one control family per module. Expose optional AWS API fields through typed variables with safe defaults. Add `precondition` and `postcondition` checks when a setting affects security or irreversible state.
+
+Avoid cross-service aggregate modules, hardcoded account/OU/ARN/region lists, environment data in module code, and mandatory parameters that belong in `root.hcl`.
+
+### Adding a capability
+
+1. Confirm the backlog requirement.
+2. Confirm `hashicorp/aws` or `awscc` schema support.
+3. Choose or create `infra/modules/aws/<control>/`.
+4. Add `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, and `README.md`.
+5. Run backendless init, validation, formatting, and tests.
+6. Add `infra/envs/<env>/aws/<control>/terragrunt.hcl`.
+7. Open a plan-only PR with provider/lockfile changes, test results, plan artifact, SHA-256, compliance mapping, and evidence outputs.
+8. Require approval and apply through the locked runner.
+
+### Expanding an existing module
+
+Add an optional variable only when the provider field represents a meaningful control choice. Preserve current defaults, document empty/null behavior, add guards for security-sensitive values, add regression fixtures for fail-open risks, and update the module README and operational docs.
+
+Avoid raw passthrough maps for complex provider arguments unless the schema is stable and required by first-party consumers.
+
+## 6. EKS and Kubernetes Expansion
+
+Use `terraform-aws-modules/eks/aws` instead of hand-authoring the cluster. Add a wrapper at `infra/modules/aws/eks-baseline/` exposing cluster version, VPC/subnet IDs, endpoint access, managed node groups, Fargate profiles, EKS add-ons, logging, and evidence outputs.
+
+Independently toggle these families:
+
+| Feature | Terraform representation |
+|---|---|
+| Managed nodes | `eks_managed_node_group` |
+| Fargate | `fargate_profile` |
+| Auto Mode / Karpenter | community Auto Mode configuration |
+| Cluster autoscaler | managed node-group scaling controls |
+| EBS CSI | EKS add-on |
+| EFS CSI | EKS add-on |
+| FSx Lustre | EKS add-on / storage class |
+| GPU nodes | managed node group with GPU instance families |
+| GPU sharing / MIG | node-group and device-plugin configuration |
+| EFA | instance/interface configuration |
+| Service mesh | Istio, AWS App Mesh, or none |
+
+Do not enable storage, GPU, networking, and mesh options by default.
+
+## 7. Tardigrade and Landing Zone
+
+Treat Tardigrade as the optional outer AWS account/landing-zone baseline, not as an EKS blueprint.
+
+| Strategy | Applied when |
+|---|---|
+| `native` | Existing repo controls are sufficient |
+| `tardigrade` | Plus3IT account-baseline modules are preferred |
+| `hybrid` | Tardigrade foundations plus local controls and EKS layer |
+
+Candidate wrappers include CloudTrail, service-linked roles, GuardDuty, default-VPC cleanup, organization/OUs/SCPs, and support cases under `infra/modules/aws/account-baseline/`. Do not replace mature local controls merely because an external equivalent exists.
+
+## 8. CLI Expansion Surface
+
+Required command groups:
+
+```text
+gena judges      # toggle modular plan-stage judges
+gena modules     # enable/disable modules and list validation state
+gena leafs       # enable/disable Terragrunt leaves
+gena ci          # CI provider selection and pipeline status
+gena policy      # Semgrep and Conftest rule management
+gena setup       # guided organization, account, region, provider, and feature intake
+gena doctor      # prerequisites, lockfiles, contracts, and provider checks
+```
+
+CLI writes must round-trip through repo CI variables, Terragrunt leaf inputs, and versioned `.gena/` configuration. Never write secrets to files.
+
+`gena setup` should collect organization, AWS partition, region, CI provider, baseline strategy, EKS mode, storage drivers, GPU/EFA choices, service mesh, mandatory tags, data classification, and compliance framework.
+
+
+## 9. CI and Provider Upgrades
+
+Treat removed resources, removed attributes, type changes, authentication changes, renamed resources, default-value changes that alter policy, new required attributes, and deprecated removals as possible breaking changes. Document migration steps and require human review.
+
+Every upgrade must preserve deterministic plans, pass the contract suite, and produce no unexpected drift. Automerge only narrow patch/minor updates after checks pass; never automerge major or uncertain breaking changes.
+
+## 10. Testing Rules
+
+Every AWS module must pass:
+
+```bash
+terraform fmt -check
+terraform init -backend=false
+terraform validate
+terraform test
+bash tests/module/aws-<name>.sh
+```
+
+Add adversarial fixtures for broad managed policies, glob trust patterns, empty deny actions, `FullAWSAccess`, missing mandatory tags, public S3 defaults, invalid account/region/bucket identifiers, unbounded writes, and missing approval paths.
+
+For every feature switch:
+
+- Default to disabled or restrictive.
+- Prove enabling changes only intended resources.
+- Prove enabling does not weaken stricter policy.
+- Prove partition compatibility.
+
+## 11. Compliance Mapping
+
+Map each capability to SOC 2, ISO 27001, HIPAA, GDPR, NIST 800-53, or CIS AWS Foundations in `infra/modules/aws/<control>/README.md`.
+
+Evidence outputs should include obvious identifiers such as `policy_id`, `policy_arn`, `trail_arn`, `role_arn`, `bucket_name`, `kms_key_arn`, `cluster_id`, `cluster_endpoint`, and `cluster_arn`. Never expose secrets or signed URLs as evidence outputs.
+
+## 12. Security Rules
+
+Never commit AWS credentials or static service-account keys, use `*` in write actions without a documented exception, grant broad managed policies to elevated identities, allow glob OIDC trust patterns, create cross-partition state references, use raw API scripts for controls, or use `force_destroy` outside an explicit contract.
+
+Always split read and apply identities, require human approval, apply only the saved plan, expire JIT write identity when the run ends, record plan and Git SHAs, enable drift detection after apply, and attach compliance mapping and evidence to the PR.
+
+## 13. Definition of Done
+
+A new AWS capability is done only when:
+
+- [ ] Provider support is verified.
+- [ ] Module has `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, and `README.md`.
+- [ ] `.terraform.lock.hcl` is committed.
+- [ ] README documents usage, inputs, outputs, and compliance mapping.
+- [ ] Terragrunt leaves exist for dev and the target environment.
+- [ ] `terraform fmt -check`, `terraform validate`, and `terraform test` pass.
+- [ ] Contract suite, tflint, and Checkov pass with no critical findings.
+- [ ] Plan artifact and SHA-256 are generated.
+- [ ] A human reviews the plan.
+- [ ] Drift check passes after apply.
+- [ ] Evidence output is attached to the PR.
+
+## 14. Invocation Examples
+
+### Agent prompt
+
+```text
+Implement the new AWS capability as a declarative Terraform control.
+Use hashicorp/aws if supported; use hashicorp/awscc only for day-one coverage.
+Add the module, Terragrunt leaf, contract tests, validation fixtures,
+compliance mapping, README, lockfile, and CLI setup switches.
+Do not use scripts, console edits, or raw provider APIs.
+```
+
+### Human operator
+
+```bash
+mkdir -p infra/modules/aws/<control>
+terraform -chdir=infra/modules/aws/<control> init -backend=false
+terraform -chdir=infra/modules/aws/<control> validate
+terraform -chdir=infra/modules/aws/<control> test
+
+cd infra/envs/dev/aws/<control>
+terragrunt validate-inputs
+bash /Users/dbath/all-repos/gena-ai/tests/run_all.sh
+terragrunt plan -out=tfplan.binary
+sha256sum tfplan.binary > tfplan.sha256
+```
+
+### Guided CLI intake
+
+```bash
+gena setup
+```
+
+Collect organization, target partition, region, CI provider, baseline strategy, EKS feature switches, judge toggles, module/leaf enablement, remote-state backend information, mandatory tags, data classification, and compliance framework.

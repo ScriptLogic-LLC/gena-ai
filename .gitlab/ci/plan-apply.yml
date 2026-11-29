@@ -1,0 +1,84 @@
+# =============================================================================
+# .gitlab/ci/plan-apply.yml — GitLab CI mirror of
+# .github/workflows/controls-plan-apply.yml (same §6 two-stage gate).
+# Stage 1 "triage-readonly": validate + plan + checksum → MR comment + artifacts.
+# Stage 2 "production-infra": manual, protected-environment-gated apply of the
+# exact locked plan — no improvisation, no -auto-approve (see hooks).
+# Selection: runs only when TG_CI_PROVIDER == "gitlab" (docs §3 "CI providers").
+# Unset/auto/github leaves every job `never` (fail closed — nothing hides).
+# Requires TG_GITLAB_API_TOKEN in CI/CD variables for the plan-digest MR comment
+# (the only step that talks back to GitLab).
+# =============================================================================
+
+include:
+  - local: .gitlab/ci/defaults.yml
+
+variables:
+  TG_CI_PROVIDER: "auto"
+  TERRAFORM_VERSION: "1.11.4"
+  TERRAGRUNT_VERSION: "0.75.10"
+
+stages:
+  - plan
+  - comment
+  - apply
+
+triage-plan:
+  extends: .ci-rules-no-approval
+  stage: plan
+  needs: []
+  script:
+    - cd infra && terragrunt run-all init
+    - cd infra && terragrunt run-all validate
+    - cd infra && terragrunt run-all plan -out=tfplan.binary
+    - cd infra && find . -name tfplan.binary -exec sha256sum {} \; | tee tfplan.sha256
+
+advisory-judges:
+  extends:
+    - .ci-rules-no-approval
+    - .judges-advisory
+  stage: plan
+  needs: []
+  artifacts:
+    when: on_success
+    expire_in: 1 week
+    paths:
+      - infra/**/tfplan.binary
+      - infra/**/tfplan.sha256
+
+plan-digest-comment:
+  extends: .ci-rules-no-approval
+  stage: comment
+  needs:
+    - job: triage-plan
+      artifacts: true
+  script:
+    - |
+      PLAN_SHA=$(cd infra && find . -name tfplan.sha256 -exec sha256sum {} \; | sha256sum | cut -d' ' -f1)
+      echo "PLAN_SHA=$PLAN_SHA"
+      if [ -n "${TG_GITLAB_API_TOKEN:-}" ] && [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
+        BODY=$(printf '{"body":"### Control plan ready for review\n- Plan SHA-256: `%s`\n- A cloud engineer must approve before any write."}' "$PLAN_SHA")
+        curl -sS --fail -X POST \
+          --header "PRIVATE-TOKEN: ${TG_GITLAB_API_TOKEN}" \
+          --header "Content-Type: application/json" \
+          --data "$BODY" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes"
+      else
+        echo "skip MR comment: need TG_GITLAB_API_TOKEN and an MR pipeline"
+      fi
+    - bash .cline/hooks/PostToolUse.sh "plan run for MR ${CI_MERGE_REQUEST_IID:-n/a}"
+
+production-apply:
+  extends: .ci-rules-needs-approval
+  stage: apply
+  needs:
+    - job: triage-plan
+      artifacts: true
+  environment:
+    name: production-infra
+  script:
+    - export CONTROL_ALLOW_APPLY=1
+    - cd infra && terragrunt run-all init
+    - cd infra && terragrunt run-all apply tfplan.binary
+    - cd infra && (terragrunt run-all plan -detailed-exitcode || code=$?); if [ "${code:-0}" = "2" ]; then echo "DRIFT DETECTED - reconcile to code"; fi
+    - bash .cline/hooks/PostToolUse.sh "apply run for MR ${CI_MERGE_REQUEST_IID:-n/a}"

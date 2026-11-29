@@ -1,0 +1,47 @@
+name: drift-scan
+# Scheduled drift detection (build.mdc §9 / dave.io drift-detection):
+# "terraform plan -detailed-exitcode -refresh-only" compares the live cloud to code
+# every hour. Exit 2 == drift (hand-made change) => open a remediation PR.
+on:
+  schedule:
+    - cron: "0 * * * *"   # hourly
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  drift:
+    name: drift scan (triage-readonly)
+    runs-on: ubuntu-latest
+    environment: triage-readonly
+    # CI-provider selection (docs §3 "CI providers"): skip when GitLab is active.
+    if: ${{ vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.11.4", terraform_wrapper: false }
+      - uses: gruntwork-io/terragrunt-action@v2
+        with: { terragrunt_version: "0.75.10" }
+
+      - name: Refresh-only drift scan
+        id: scan
+        working-directory: infra
+        run: |
+          set +e
+          terragrunt run-all init
+          terragrunt run-all plan -detailed-exitcode -refresh-only
+          code=$?
+          echo "drift_exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = "2" ]; then
+            echo "::warning::DRIFT DETECTED - a hand-made change differs from code; reconcile it back into HCL or revert it."
+          elif [ "$code" = "1" ]; then
+            echo "::error::drift scan failed"
+            exit 1
+          else
+            echo "No drift. All resources match code."
+          fi
+
+      - name: Audit trail
+        run: bash .cline/hooks/PostToolUse.sh "drift scan (exit ${{ steps.scan.outputs.drift_exit_code }})"

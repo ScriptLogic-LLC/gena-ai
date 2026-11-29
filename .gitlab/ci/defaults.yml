@@ -1,0 +1,145 @@
+# =============================================================================
+# .gitlab/ci/defaults.yml — shared image/install plus rule templates for the
+# GitLab CI mirrors. `default:` merges across `include:`; the `.ci-rules-*`
+# templates are inherited with `extends:` (anchors do NOT cross includes).
+# Selection: TG_CI_PROVIDER=gitlab (docs §3 "CI providers"). An unset/auto/
+# github value (or anything else) falls to the trailing `- when: never`.
+# =============================================================================
+
+default:
+  image: ubuntu:24.04
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq bash curl git jq unzip docker.io > /dev/null
+    - curl -sSL -o /tmp/terraform.zip "https://releases.hashicorp.com/terraform/1.11.4/terraform_1.11.4_linux_amd64.zip"
+    - unzip -o -q /tmp/terraform.zip -d /usr/local/bin && terraform --version
+    - curl -sSL -o /usr/local/bin/terragrunt "https://github.com/gruntwork-io/terragrunt/releases/download/v0.75.10/terragrunt_linux_amd64"
+    - chmod +x /usr/local/bin/terragrunt && terragrunt --version
+    - bash .cline/hooks/PreToolUse.sh plan
+
+.ci-rules-no-approval:
+  rules:
+    - if: '$TG_CI_PROVIDER == "gitlab"'
+      when: on_success
+    - when: never
+
+# Modular judges (plan stage). Each judge is independently toggleable via
+# GitLab CI/CD variables (Settings → CI/CD → Variables):
+#
+#   TG_JUDGE_TFLINT      default: true   (lint, GATING)
+#   TG_JUDGE_CHECKOV     default: true   (security, GATING)
+#   TG_JUDGE_TRIVY       default: false  (IaC + container, ADVISORY)
+#   TG_JUDGE_SEMGREP     default: false  (SAST, ADVISORY)
+#   TG_JUDGE_TRUFFLEHOG  default: false  (secret scan, ADVISORY)
+#   TG_JUDGE_CONFTEST    default: false  (OPA policy on plan JSON, ADVISORY)
+#   TG_JUDGE_TERRATEST   default: false  (real AWS integration, ADVISORY)
+#
+# Set a variable to "false" to disable a gating judge, or "true" to enable an
+# advisory judge. Gating judges fail the pipeline on error; advisory judges
+# use `|| true` so they never block the build.
+.judges-advisory:
+  script:
+    - mkdir -p reports
+    - |
+      if [ "${TG_JUDGE_TFLINT:-true}" != "false" ]; then
+        echo "## Lint judge: tflint (GATING)"
+        curl -sSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash -s -- -b /usr/local/bin v0.66.0
+        tflint --init --config-file .tflint.hcl
+        tflint --config-file .tflint.hcl --module infra/modules/aws/scp-deny-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/aws/identity-oidc
+        tflint --config-file .tflint.hcl --module infra/modules/aws/permissions-boundary
+        tflint --config-file .tflint.hcl --module infra/modules/aws/cloudtrail-org
+        tflint --config-file .tflint.hcl --module infra/modules/aws/finops-budget
+        tflint --config-file .tflint.hcl --module infra/modules/aws/resource-scheduler
+        tflint --config-file .tflint.hcl --module infra/modules/aws/s3-public-access
+        tflint --config-file .tflint.hcl --module infra/modules/gcp/org-policy-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/gcp/billing-budget
+        tflint --config-file .tflint.hcl --module infra/modules/azure/policy-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/azure/cost-budget
+        tflint --config-file .tflint.hcl --module infra/modules/oci/identity-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/cloudflare/access-baseline
+        tflint --config-file .tflint.hcl --module infra/modules/github/repo-guardrails
+        echo "tflint passed (lint judge clean)."
+      else
+        echo "## Lint judge: tflint (SKIPPED — TG_JUDGE_TFLINT=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_CHECKOV:-true}" != "false" ]; then
+        echo "## Security judge: Checkov (GATING)"
+        # NOTE: --config-file, not -c (-c means check IDs and ignores the file).
+        docker run --rm -v "$CI_PROJECT_DIR:/tf:ro" bridgecrew/checkov@sha256:68da9ede242807850ab346b533dc1e4d2b00e15a9e6b4b595654d39c7f2e2566 --config-file /tf/.checkov.yml -d /tf/infra/modules --output cli --output sarif --output-file-path /tf/reports/results.sarif 2>&1 | tee reports/checkov.out
+        echo "Checkov passed with zero unlisted failures; SARIF + console captured."
+      else
+        echo "## Security judge: Checkov (SKIPPED — TG_JUDGE_CHECKOV=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_TRIVY:-false}" = "true" ]; then
+        echo "## IaC Security judge: Trivy (ADVISORY)"
+        docker run --rm -v "$CI_PROJECT_DIR:/tf:ro" aquasec/trivy:latest config --severity HIGH,CRITICAL --format sarif --output trivy-results.sarif /tf/infra/modules || true
+      else
+        echo "## IaC Security judge: Trivy (SKIPPED — TG_JUDGE_TRIVY=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_SEMGREP:-false}" = "true" ]; then
+        echo "## SAST judge: Semgrep (ADVISORY)"
+        docker run --rm -v "$CI_PROJECT_DIR:/tf:ro" returntocorp/semgrep:latest --config >returntocorp/semgrep-hcl --sarif --output semgrep-results.sarif /tf || true
+      else
+        echo "## SAST judge: Semgrep (SKIPPED — TG_JUDGE_SEMGREP=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_TRUFFLEHOG:-false}" = "true" ]; then
+        echo "## Secret scan judge: TruffleHog (ADVISORY)"
+        docker run --rm -v "$CI_PROJECT_DIR:/tf:ro" trufflesecurity/trufflehog:latest filesystem /tf --only-verified --no-update || true
+      else
+        echo "## Secret scan judge: TruffleHog (SKIPPED — TG_JUDGE_TRUFFLEHOG=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_CONFTEST:-false}" = "true" ]; then
+        echo "## Policy judge: Conftest (ADVISORY)"
+        curl -sSL -o /tmp/conftest.tar.gz https://github.com/instrumenta/conftest/releases/download/v1.0.0/conftest_1.0.0_Linux_x86_64.tar.gz
+        tar -xzf /tmp/conftest.tar.gz -C /tmp conftest
+        (cd infra && terragrunt run-all plan -out=tfplan.binary 2>/dev/null || true)
+        find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \; 2>/dev/null || true
+        find infra -name tfplan.json -exec /tmp/conftest test --policy infra/.conftest/policies --all-namespaces {} \; 2>&1 | tee reports/conftest.out || true
+      else
+        echo "## Policy judge: Conftest (SKIPPED — TG_JUDGE_CONFTEST=false)"
+      fi
+    - |
+      if [ "${TG_JUDGE_TERRATEST:-false}" = "true" ]; then
+        echo "## Integration judge: Terratest (ADVISORY — needs AWS dev creds)"
+        cd test/terratest && go test -v -timeout 30m ./... 2>&1 | tee ../../reports/terratest.out || true
+      else
+        echo "## Integration judge: Terratest (SKIPPED — TG_JUDGE_TERRATEST=false)"
+      fi
+    - |
+      echo "## Cost judge: Infracost (documented skip)"
+      echo "Skipped by design until a credentialed-but-read-only estimate environment exists (see infracost.yml)."
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - reports/checkov.out
+      - reports/results.sarif
+      - trivy-results.sarif
+      - semgrep-results.sarif
+      - reports/conftest.out
+      - reports/terratest.out
+
+.ci-rules-needs-approval:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $TG_CI_PROVIDER == "gitlab"'
+      when: on_success
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TG_CI_PROVIDER == "gitlab"'
+      when: manual
+      allow_failure: false
+    - when: never
+
+.ci-rules-drift:
+  rules:
+    - if: '$TG_CI_PROVIDER == "gitlab" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: on_success
+    - if: '$TG_CI_PROVIDER == "gitlab" && $CI_PIPELINE_SOURCE == "schedule"'
+      when: on_success
+    - if: '$TG_CI_PROVIDER == "gitlab" && $CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: false
+    - when: never
