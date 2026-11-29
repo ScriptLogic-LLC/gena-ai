@@ -219,6 +219,42 @@ case "$CLOUD/$NAME" in
       module "u" { source = "../../infra/modules/aws/scp-deny-baseline"
         org = "acme" env = "dev" deny_actions = ["FullAWSAccess"] }'
     ;;
+  aws/rds-guardrails)
+    fixture_fail_expected "public-access" '
+      module "u" { source = "../../infra/modules/aws/rds-guardrails"
+        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
+        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
+        username = "admin" password = "bad"
+        db_subnet_group_name = "default" vpc_security_group_ids = []
+        publicly_accessible = true }'
+    fixture_fail_expected "missing-password" '
+      module "u" { source = "../../infra/modules/aws/rds-guardrails"
+        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
+        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
+        username = "admin" password = "" db_subnet_group_name = "default"
+        vpc_security_group_ids = [] }'
+    fixture_fail_expected "bad-storage" '
+      module "u" { source = "../../infra/modules/aws/rds-guardrails"
+        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
+        instance_class = "db.t4g.micro" allocated_storage = 1 db_name = "app"
+        username = "admin" password = "bad" db_subnet_group_name = "default"
+        vpc_security_group_ids = [] }'
+    fixture_fail_expected "backup-retention-overflow" '
+      module "u" { source = "../../infra/modules/aws/rds-guardrails"
+        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
+        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
+        username = "admin" password = "bad" db_subnet_group_name = "default"
+        vpc_security_group_ids = [] backup_retention_period = 99 }'
+    ;;
+  azure/cis-initiative)
+    fixture_fail_expected "empty-built-in-id" '
+      module "u" { source = "../../infra/modules/azure/cis-initiative"
+        org = "acme" env = "dev" subscription_id = "/subscriptions/00000000-0000-0000-0000-000000000000"
+        built_in_id = "" }'
+    fixture_fail_expected "empty-subscription" '
+      module "u" { source = "../../infra/modules/azure/cis-initiative"
+        org = "acme" env = "dev" subscription_id = "" }'
+    ;;
 esac
 
 if [[ "$FAILURES" -gt 0 ]]; then

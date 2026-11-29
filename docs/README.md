@@ -104,12 +104,15 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | MFA enforcement (deny-without-MFA SCP + password policy) | `modules/aws/mfa-baseline` | ✅ validated |
 | Immutable/WORM S3 storage (object lock) | `modules/aws/s3-object-lock` | ✅ validated |
 | Backup with vault lock (WORM vault + plan) | `modules/aws/backup-baseline` | ✅ validated |
+| RDS encryption + hardening | `modules/aws/rds-guardrails` | ✅ validated |
+| Stale access removal (Access Analyzer + user inventory) | `modules/aws/iam-access-review` | ✅ validated |
 | Org Policy + IAM Deny | `modules/gcp/org-policy-baseline` | ✅ validated |
 | GCP billing budget | `modules/gcp/billing-budget` | ✅ validated |
 | Keyless WIF identity (read/write split) | `modules/gcp/wif-identity` | ✅ validated |
 | Azure Policy deny + assignment | `modules/azure/policy-baseline` | ✅ validated |
 | Azure subscription budget | `modules/azure/cost-budget` | ✅ validated |
 | Azure RBAC identity (Reader + federated) | `modules/azure/rbac-identity` | ✅ validated |
+| CIS/SOC 2 initiative + evidence export | `modules/azure/cis-initiative` | ✅ validated |
 | Compartment + identity-policy deny | `modules/oci/identity-baseline` | ✅ validated |
 | Keyless read/write identity split | `modules/oci/identity-dynamic-group` | ✅ validated |
 | Tenancy monthly budget | `modules/oci/budget` | ✅ validated |
@@ -121,11 +124,11 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | CAM deny baseline | `modules/tencentcloud/cam-baseline` | ✅ validated |
 | Pull-zone controls | `modules/bunny/pullzone-controls` | ✅ validated |
 
-### Environments — leaf configs (34)
+### Environments — leaf configs (37)
 
 `infra/envs/<env>/<cloud>/<control>/terragrunt.hcl` — one per (environment, cloud, control):
 
-- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler, securityhub-baseline, mfa-baseline, s3-object-lock, backup-baseline), `gcp` (org-policy-baseline, billing-budget, wif-identity), `azure` (policy-baseline, cost-budget, rbac-identity), `oci` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline), `kubernetes` (rbac-guardrails), `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
+- **dev**: `aws` (scp-baseline, s3-public-access, identity-oidc, permissions-boundary, finops-budget, resource-scheduler, securityhub-baseline, mfa-baseline, s3-object-lock, backup-baseline, rds-guardrails, iam-access-review), `gcp` (org-policy-baseline, billing-budget, wif-identity), `azure` (policy-baseline, cost-budget, rbac-identity, cis-initiative), `oci` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline), `kubernetes` (rbac-guardrails), `alibaba`, `tencent`, `cloudflare`, `bunny`, `github` (repo-guardrails)
 - **prod**: `aws` (cloudtrail-org), `aws-gov`, `azure-gov`, `oci-gov` (identity-baseline, identity-dynamic-group, budget, cloud-guard-baseline)
 - **accounts**: `aws/111122223333` (identity bootstrap example)
 
@@ -222,12 +225,12 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | Check | Result |
 | --- | --- |
 | `terraform fmt --check` (all modules) | ✅ clean |
-| `terraform validate` (aws ×11, gcp ×3, azure ×3, oci ×4, alicloud, tencentcloud, bunny, cloudflare, github, kubernetes — all 27 modules) | ✅ all pass |
+| `terraform validate` (aws ×13, gcp ×3, azure ×4, oci ×4, alicloud, tencentcloud, bunny, cloudflare, github, kubernetes — all 30 modules) | ✅ all pass |
 | `Checkov` security gate (pinned image, 8 intentional skips w/ reasons, 1 fixed in code) | ✅ 48 passed / 0 failed, exit 0 (BASELINED 2026-11-26) |
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
-| `terragrunt validate-inputs` (all leaves, 34/34) | ✅ all pass |
-| `tests/` (contract suite, §10) | ✅ 27/27 modules pass |
+| `terragrunt validate-inputs` (all leaves, 37/37) | ✅ all pass |
+| `tests/` (contract suite, §10) | ✅ 30/30 modules pass |
 | Permission-kernel & audit hook behavior | ✅ tested (destroy / planless-apply blocked; saved-plan apply allowed) |
 
 Two provider-schema details were learned the hard way and are now pinned in the build:
@@ -241,7 +244,7 @@ GCP `google_org_policy_policy` list constraints use `spec.rules.values.allowed_v
 
 ## 7. Provider pinning (all modules validated)
 
-All 27 modules pin a provider `source` + `version` and ship a committed `.terraform.lock.hcl`
+All 30 modules pin a provider `source` + `version` and ship a committed `.terraform.lock.hcl`
 (build.mdc §7.3). The former reference-only trio was promoted this pass: `alicloud/ram-baseline`
 (`aliyun/alicloud` `~> 1.0` → 1.294.0), `tencentcloud/cam-baseline` (`tencentcloudstack/tencentcloud`
 `~> 1.0` → 1.83.46), and `bunny/pullzone-controls` (`BunnyWay/bunnynet` `~> 0.20` → 0.20.3 — the
@@ -283,7 +286,7 @@ fixtures land (see §8.3). Each module has a `tests/module/<cloud>-<name>.sh` wr
 wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract.
 
 ### Test Structure
-- **27 modules tested** — every module is now version-pinned ("validated"); the former
+- **30 modules tested** — every module is now version-pinned ("validated"); the former
   reference-only trio (`alicloud/ram-baseline`, `tencentcloud/cam-baseline`,
   `bunny/pullzone-controls`) was promoted this pass.
 - **~12 PASS/FAIL gates per module** (canonical files · `terraform fmt` · `init`+`validate` or
@@ -349,7 +352,7 @@ To add an extra check, extend `tests/lib/run_module.sh`.
 
 ### What is covered (and what is not)
 
-Current validated-module inventory: 27 modules, all version-pinned and validated.
+Current validated-module inventory: 30 modules, all version-pinned and validated.
 Advisory judges run at plan stage on both CIs (Checkov executes if present —
 soft-fail only; Infracost documents its skip until a credentialed read-only
 estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
@@ -381,3 +384,6 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | mfa-baseline | ✅ | ✅ | ✅ | MFA SCP policy ID | org/env, password policy | deny-without-MFA SCP + password policy |
 | s3-object-lock | ✅ | ✅ | ✅ | bucket ID/ARN | org/env, bucket, retention | WORM bucket + versioning + public block |
 | backup-baseline | ✅ | ✅ | ✅ | vault ID/ARN, plan ID | org/env, lock/retention/schedule | locked vault + daily backup plan |
+| rds-guardrails | ✅ | ✅ | ✅ | RDS id/ARN/endpoint | org/env, engine/version/class, KMS, retention | encrypted RDS + no public access |
+| cis-initiative | ✅ | ✅ | ✅ | definition/assignment IDs | org/env, subscription, built-in CIS | CIS policy set + subscription assignment |
+| iam-access-review | ✅ | ✅ | ✅ | analyzer ID/ARN, reviewed users | org/env, analyzer, users | Access Analyzer + IAM user inventory |
