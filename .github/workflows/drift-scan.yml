@@ -1,5 +1,5 @@
 name: drift-scan
-# Scheduled drift detection (build.mdc §9 /  drift-detection):
+# Scheduled drift detection (build.mdc §9):
 # "terraform plan -detailed-exitcode -refresh-only" compares the live cloud to code
 # every hour. Exit 2 == drift (hand-made change) => open a remediation PR.
 on:

@@ -43,8 +43,8 @@ resource "aws_iam_role_policy_attachment" "read" {
   policy_arn = "arn:${local.partition}:iam::aws:policy/ReadOnlyAccess"
 }
 
-# ELEVATED WRITE identity — OFF BY DEFAULT (read-only until a human opts in,
-#  "Enable agentic JIT"). Branch-locked; only the locked runner assumes it
+# ELEVATED WRITE identity — OFF BY DEFAULT (read-only until a human opts in).
+# Branch-locked; only the locked runner assumes it
 # after human approval. See §5.1.
 resource "aws_iam_role" "write" {
   count                = var.enable_elevated_role ? 1 : 0

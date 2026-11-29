@@ -1,7 +1,7 @@
-# Permissions-boundary ceilings (build.mdc §3.1 /  AWS integration contract).
+# Permissions-boundary ceilings (build.mdc §3.1 / AWS integration contract).
 # A permissions boundary is an IAM *allowlist* applied as the hard upper bound on a
 # role: even a role carrying AdministratorAccess cannot perform an action outside it.
-#  requires it to permit `iam:SimulatePrincipalPolicy` so the control identity
+# The contract requires it to permit `iam:SimulatePrincipalPolicy` so the control identity
 # can verify its own effective permissions.
 #
 # Two ceilings, not one — the module encodes the two-hat split structurally:
@@ -26,7 +26,7 @@ locals {
 
 resource "aws_iam_policy" "read" {
   name        = local.boundary_read_name
-  description = "READ ceiling for control identities (triagero): describe/list/get only — build.mdc §3.1 / ."
+  description = "READ ceiling for control identities (triagero): describe/list/get only — build.mdc §3.1."
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -43,10 +43,10 @@ resource "aws_iam_policy" "read" {
   tags = merge(var.mandatory_tags, { purpose = "permissions-boundary-read" })
 
   lifecycle {
-    # : the boundary MUST permit the agent to self-check its own role.
+    # The boundary MUST permit self-check of effective permissions.
     precondition {
       condition     = contains(var.boundary_read_actions, "iam:SimulatePrincipalPolicy")
-      error_message = "The READ boundary must allow iam:SimulatePrincipalPolicy so the control identity can verify its own effective permissions ( AWS contract)."
+      error_message = "The READ boundary must allow iam:SimulatePrincipalPolicy so the control identity can verify its own effective permissions (AWS integration contract)."
     }
     # Fail-closed: a read ceiling that allows writes (or everything) is not a read ceiling.
     precondition {
@@ -58,7 +58,7 @@ resource "aws_iam_policy" "read" {
 
 resource "aws_iam_policy" "elevated" {
   name        = local.boundary_elevated_name
-  description = "ELEVATED ceiling (read ceiling + bounded writes) for the JIT apply hat — build.mdc §3.1 / ."
+  description = "ELEVATED ceiling (read ceiling + bounded writes) for the JIT apply hat — build.mdc §3.1."
 
   policy = jsonencode({
     Version = "2012-10-17"

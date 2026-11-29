@@ -1,5 +1,5 @@
 ---
-description: "Build rules for a multi-cloud Controls-as-Code engine on Terraform + Terragrunt. Gives every benefit of OPA/Rego (declarative, deny-by-default, deterministic, testable, auditable, decoupled policy) expressed in HCL instead of Rego, spanning AWS, AWS GovCloud, OCI, OCI GovCloud, Cloudflare, Bunny.net, GCP, Azure, Azure Gov, Alibaba and Tencent. Embeds  principles: intent-in/deterministic-plan-out, read-default, JIT write, human-in-the-loop, BYOC."
+description: "Build rules for a multi-cloud Controls-as-Code engine on Terraform + Terragrunt. Gives every benefit of OPA/Rego (declarative, deny-by-default, deterministic, testable, auditable, decoupled policy) expressed in HCL instead of Rego, spanning AWS, AWS GovCloud, OCI, OCI GovCloud, Cloudflare, Bunny.net, GCP, Azure, Azure Gov, Alibaba and Tencent. Embeds operating principles: intent-in/deterministic-plan-out, read-default, JIT write, human-in-the-loop, BYOC."
 alwaysApply: false
 enabled: true
 version: 1.0.0
@@ -47,9 +47,9 @@ A "control" in this project is **any cloud-native authorization/governance objec
 
 **Religion of the project:** the above table is the contract. If a new control cannot express itself as a declarative HCL resource with a reviewed plan, it is not a control — it is a scripted side-effect, and it must be routed through the permission-kernel hook (Section 6), never applied ad hoc.
 
-## 2.  principles that MUST shape every control build
+## 2. Operating principles that MUST shape every control build
 
-Modeled on 's "Intent in, deterministic plan out" pipeline. These are non-negotiable build invariants:
+This build follows an "Intent in, deterministic plan out" pipeline. These are non-negotiable build invariants:
 
 1. **Three actors, no overlap of privilege.** The *planner* (agent/engineer) holds read-only identity and writes the plan only. The *reviewer* (human cloud engineer) is the only one who can approve/edit/reject and holds no write credentials. The *runner* (CI machine) holds the just-in-time write identity and can **only** execute the approved plan. Build your identities to enforce this split (Section 5).
 2. **Read-default, writes just-in-time.** Every cloud account gets a standing read/audit identity. Write credentials exist only for one approved plan, are scoped to the plan's resources, and expire when the run ends.
@@ -202,7 +202,7 @@ infra/
 
 ## 6. Control enforcement pipeline (plan → review → locked apply)
 
-This is the  deterministic-gate realized in CI. Model the pipeline as two stages:
+This is the deterministic-gate realized in CI. Model the pipeline as two stages:
 
 **Stage 1 — `triage-readonly` (plan only):**
 1. `terragrunt init` (read-only identity).
@@ -296,9 +296,9 @@ A control is **done** only when ALL hold:
 - **Cross-partition links.** Commercial state/buckets/keys referencing GovCloud (or vice versa) — forbidden.
 - **Treating edge/CDN (Cloudflare/Bunny) as stateless.** Their rules are controls too; version, review, and deny-by-default them like any IAM policy.
 
-## 11.  → this-build mapping (source of truth)
+## 11. Operating model → this-build mapping (source of truth)
 
-|  concept | Where it lands in this build |
+| Operating concept | Where it lands in this build |
 | --- | --- |
 | Intent in / deterministic plan out | §2.3 deterministic gate; §6 locked plan + SHA-256 |
 | Planner vs reviewer vs runner | §2.1 three actors; §5.1 read/write identity split |
