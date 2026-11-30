@@ -111,18 +111,36 @@ Custom rules in `infra/.semgrep/rules/controls-as-code.yaml`:
 | `gena-ai-no-hardcoded-secret` | ERROR | `password`/`token`/`access_key`… assigned a literal of 8+ characters |
 | `gena-ai-sensitive-var-for-tokens` | WARNING | variables named like secrets without `sensitive = true` |
 | `gena-ai-no-auto-approve` | ERROR | `-auto-approve` anywhere |
-| `gena-ai-deny-baseline-first` | ERROR | an allow-all `"*": "*"` statement |
+| `gena-ai-deny-baseline-first` | ERROR | an allow-all policy: JSON text `"*": "*"` **or** HCL `Action = "*"` |
 
 ```bash
+# the judge exactly as CI runs it (custom rules + p/terraform, SARIF to reports/)
+bash tests/semgrep/scan.sh
+
+# just the custom rules, from the repo root
 semgrep --config infra/.semgrep/rules/controls-as-code.yaml infra
+
+# prove the rules still fire (known-bad fixtures + clean control + the real infra/)
+bash tests/semgrep/run.sh
 ```
 
-> **Not yet verified.** Neither pipeline passes this rules file to Semgrep (only the registry
-> HCL rules run), and Semgrep is not installed on the maintainer machine, so these rules have
-> not been executed here. The `paths.include` globs (`infra/modules/**.tf`) also need checking
-> against real Semgrep path-matching. Run the command above, confirm each rule fires on a
-> deliberately bad snippet, and add `--config infra/.semgrep/rules/controls-as-code.yaml` to
-> both pipelines before promoting this judge.
+Install: `pipx install semgrep` or `uv tool install semgrep` (verified with 1.187.0). Without a
+local install, `scan.sh` and `run.sh` fall back to the pinned image `semgrep/semgrep:1.187.0` if
+docker is running, and otherwise skip with a message rather than pretending to pass.
+
+**Verified.** `tests/semgrep/run.sh` passes: every rule fires on a known-bad fixture, the clean
+control (including secret-named `bool`/`number` settings) yields zero findings, and `infra/` is
+clean. Writing it exposed that the original rules had never run: the `paths.include` glob
+`infra/modules/**.tf` matched no files (use `infra/modules/**/*.tf`), `pattern-not-inside` did not
+exclude `sensitive = true`, and `Action = "*"` was not matched. See [judges.md](judges.md).
+
+**Gotchas when writing a rule:**
+- Semgrep skips any `tests/` directory by default, so scanning fixtures in place finds nothing
+  and *every rule looks clean*. `run.sh` copies them out and fails if fewer than 2 files scan.
+- `paths.include` globs are matched against the path relative to the scan root, so run Semgrep
+  from the repo root (or pass `infra`), not from inside a module.
+- Semgrep's own `p/terraform` set flags one real finding today (`aws-db-instance-no-logging` on
+  `rds-guardrails`); the judge is advisory, so it reports and does not block.
 
 Absence checks (a missing tag, a missing `prevent_destroy`) are deliberately **not** Semgrep
 rules; they are enforced by module `precondition`s, `terraform test`, and Conftest.
