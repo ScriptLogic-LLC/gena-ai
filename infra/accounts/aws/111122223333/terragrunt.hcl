@@ -50,8 +50,9 @@ inputs = {
   mandatory_tags    = local.common.mandatory_tags
 }
 
-dependency {
-  paths = [
-    "../../../envs/dev/aws/permissions-boundary"
-  ]
+# Ordering only (no outputs are read here; the boundary ARN input is still commented out), so the
+# plural `dependencies` block is the valid form. The previous `dependency { paths = [...] }` is a
+# Terragrunt parse error that broke `terragrunt run-all` for the whole tree.
+dependencies {
+  paths = ["../../../envs/dev/aws/permissions-boundary"]
 }

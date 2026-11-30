@@ -44,8 +44,8 @@ inputs = {
   mandatory_tags = local.common.mandatory_tags
 }
 
-dependency {
-  paths = [
-    "../scp-baseline"
-  ]
+# Ordering only (no outputs are read), so the plural `dependencies` block is the valid form.
+# The previous `dependency { paths = [...] }` is a Terragrunt parse error.
+dependencies {
+  paths = ["../scp-baseline"]
 }
