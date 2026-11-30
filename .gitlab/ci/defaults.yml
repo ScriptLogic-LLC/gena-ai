@@ -90,7 +90,11 @@ default:
     - |
       if [ "${TG_JUDGE_SEMGREP:-false}" = "true" ]; then
         echo "## SAST judge: Semgrep (ADVISORY)"
-        docker run --rm -v "$CI_PROJECT_DIR:/tf:ro" returntocorp/semgrep:latest --config >returntocorp/semgrep-hcl --sarif --output semgrep-results.sarif /tf || true
+        # Same tested script as GitHub (tests/semgrep/scan.sh): custom rules + p/terraform with the
+        # pinned semgrep/semgrep image. The old line `--config >returntocorp/semgrep-hcl` was a
+        # SHELL REDIRECT (it created a file named semgrep-hcl and passed --config no value), so
+        # Semgrep never ran with a ruleset. Exit 1 == findings; advisory, so `|| true`.
+        bash tests/semgrep/scan.sh 2>&1 | tee reports/semgrep.out || true
       else
         echo "## SAST judge: Semgrep (SKIPPED — TG_JUDGE_SEMGREP=false)"
       fi
@@ -138,7 +142,8 @@ default:
       - reports/results.sarif
       - reports/contract-suite.out
       - trivy-results.sarif
-      - semgrep-results.sarif
+      - reports/semgrep.out
+      - reports/semgrep-results.sarif
       - reports/conftest.out
       - reports/terratest.out
 

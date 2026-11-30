@@ -93,14 +93,32 @@ without rotation. See `conftest-semgrep.md` for how to run and extend them.
 `infra/modules`, HIGH and CRITICAL only, SARIF output. Never blocks.
 
 ### Semgrep (advisory)
-Runs the registry HCL ruleset with SARIF output. Never blocks.
+Both pipelines run one script, `bash tests/semgrep/scan.sh`, which scans `infra/` with **this
+repo's rules** (`infra/.semgrep/rules/controls-as-code.yaml`) **plus** the registry `p/terraform`
+set, writes `reports/semgrep-results.sarif`, and exits 1 on any finding (advisory, so the pipelines
+swallow it; the count is the signal). It uses a local `semgrep` if present, otherwise the pinned
+image `semgrep/semgrep:1.187.0` (immutable tag) via docker.
 
-**Known gap:** the repo's own rules in `infra/.semgrep/rules/controls-as-code.yaml` are **not
-passed to Semgrep** by either pipeline (no `--config` pointing at that file), so today only the
-registry rules run. Semgrep is also not installed on the maintainer machine, so these custom
-rules have not been executed here. Treat them as unverified until a run confirms they match;
-note their `paths.include` globs (`infra/modules/**.tf`) are written without a slash and should
-be checked against real Semgrep path-matching before this judge is promoted.
+The rules are regression-tested: `bash tests/semgrep/run.sh` requires every rule to **fire on a
+known-bad fixture**, nothing to fire on a clean control, and `infra/` to be clean. It skips with a
+message (exit 0) when neither semgrep nor docker is available.
+
+What that testing found, all fixed (the rules had never actually run):
+- `paths.include: infra/modules/**.tf` matched **no file**, so 4 of 5 rules were dead. The working
+  spelling is `infra/modules/**/*.tf`.
+- `pattern-not-inside` did not exclude `sensitive = true` variables; `pattern-not` does.
+- The variable rule falsely flagged six settings *about* secrets (`enable_password_policy`,
+  `max_password_age`, `enable_secret_scanning`, ...); it now excludes `bool`/`number` types.
+- `deny-baseline-first` only matched the JSON text `"*": "*"`; the modules write policy with
+  `jsonencode`, so `Action = "*"` is matched too.
+- Both pipelines previously passed `>returntocorp/semgrep-hcl`, which is not a ruleset. GitLab's
+  `--config >returntocorp/...` was a **shell redirect** (it created a file and gave `--config` no
+  value); GitHub used the legacy `returntocorp/semgrep-action@v5` (the repository now lives at
+  `semgrep/semgrep-action`; last push 2024-04) with that same invalid config, which also never
+  loaded the custom rules. Semgrep itself rejects the config with exit 7 when run locally.
+
+Semgrep ignores any `tests/` directory by default, so the fixtures are copied to a scratch
+directory before scanning; the runner fails loudly if fewer than 2 files were scanned.
 
 ### TruffleHog (advisory)
 Filesystem and history secret scan; never blocks. Authoritative secret scanner; the Semgrep

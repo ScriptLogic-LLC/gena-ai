@@ -38,10 +38,19 @@ terraform {
   source = "../../../../modules/aws/identity-oidc"
 }
 
-dependency {
-  paths = [
-    "../permissions-boundary"
-  ]
+# Terragrunt requires a LABELLED dependency block with `config_path`; the previous unlabelled
+# `dependency { paths = [...] }` is a parse error ("All dependency blocks must have 1 labels"),
+# which broke `terragrunt run-all` for the whole tree. The label is what `inputs` reads below.
+dependency "permissions-boundary" {
+  config_path = "../permissions-boundary"
+
+  # A fresh checkout has no applied outputs. Mocks are allowed ONLY for init/validate so that
+  # `run-all validate` works. They are deliberately NOT allowed for plan or apply: a mocked ARN
+  # in a saved plan would be applied. Plan/apply need permissions-boundary applied first.
+  mock_outputs = {
+    read_boundary_arn = "arn:aws:iam::123456789012:policy/mock-permissions-boundary-read"
+  }
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 inputs = {

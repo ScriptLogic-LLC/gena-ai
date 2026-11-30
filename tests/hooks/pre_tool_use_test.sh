@@ -7,6 +7,10 @@ set -euo pipefail
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.cline/hooks/PreToolUse.sh"
 FAILURES=0
 
+# Hermetic: a CONTROL_ALLOW_APPLY=1 inherited from the caller (e.g. a stage-2 shell) would turn
+# the "apply without approval gate" check into an allow. Checks that need it set it explicitly.
+unset CONTROL_ALLOW_APPLY
+
 assert_allow() {
   local desc="$1"; shift
   if bash "$HOOK" "$@" >/dev/null 2>&1; then

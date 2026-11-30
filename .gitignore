@@ -44,3 +44,6 @@ credentials.json
 Thumbs.db
 .idea/
 .vscode/
+# CI/judge output (SARIF, logs) — regenerated every run, never committed
+reports/*
+!reports/.gitkeep
