@@ -1,0 +1,30 @@
+name: Setup Terragrunt (pinned, checksum-verified)
+description: >
+  Installs the pinned terragrunt binary on the runner PATH and verifies it against the release's
+  published SHA256SUMS. Replaces gruntwork-io/terragrunt-action@v2, which is a Docker action: it
+  runs terragrunt inside its own container, never puts a `terragrunt` binary on the runner, and
+  takes `tg_version` (this repo passed the nonexistent `terragrunt_version`). Every later step
+  here calls the bare `terragrunt`, so that action could never have worked.
+inputs:
+  version:
+    description: Terragrunt version without the leading v (must match .gitlab/ci/defaults.yml)
+    required: false
+    default: "0.75.10"
+runs:
+  using: composite
+  steps:
+    - name: Download and verify terragrunt ${{ inputs.version }}
+      shell: bash
+      env:
+        TG_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        base="https://github.com/gruntwork-io/terragrunt/releases/download/v${TG_VERSION}"
+        tmp="$(mktemp -d)"
+        curl -fsSL -o "$tmp/terragrunt_linux_amd64" "$base/terragrunt_linux_amd64"
+        curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+        # Fail closed: the sums file must list exactly this asset, and the digest must match.
+        (cd "$tmp" && grep -E ' terragrunt_linux_amd64$' SHA256SUMS | sha256sum -c -)
+        sudo install -m 0755 "$tmp/terragrunt_linux_amd64" /usr/local/bin/terragrunt
+        rm -rf "$tmp"
+        terragrunt --version
