@@ -1,42 +1,99 @@
-# Admin Operations Guide (build.mdc §8 / §7.1)
+# Admin operations guide (build.mdc §8 / §7.1)
 
-This document explains the operational aspects of running the Controls-as-Code engine
-for devops and infra managers.
+Operational reference for the people running the Controls-as-Code engine: which switches exist,
+what they do, and how to turn a control or a judge off safely.
 
-## CI Judge Toggles
+## 1. CI judge toggles
 
-Each judge in the plan stage is independently toggleable via repo-level CI variables.
+Each plan-stage judge is switched by a repo/CI variable. Gating judges default **on**; advisory
+judges default **off**. Full behaviour of each judge is in [judges.md](judges.md).
 
-### GitHub Actions
-Settings → Secrets and variables → Actions → Variables
+| Variable | Default | Posture | Effect |
+| --- | --- | --- | --- |
+| `TG_JUDGE_TFLINT` | `true` | **GATING** | lint every module |
+| `TG_JUDGE_CHECKOV` | `true` | **GATING** | security scan of `infra/modules` |
+| `TG_JUDGE_CONFTEST` | `true` | **GATING** | Rego policy unit tests + `deny` rules on plan JSON |
+| `TG_JUDGE_TRIVY` | `false` | advisory | IaC + container scan |
+| `TG_JUDGE_SEMGREP` | `false` | advisory | SAST (registry HCL rules) |
+| `TG_JUDGE_TRUFFLEHOG` | `false` | advisory | secret scan |
+| `TG_JUDGE_TERRATEST` | `false` | advisory | real-AWS integration tests (needs a dev account) |
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `TG_JUDGE_TFLINT` | `true` | Lint judge (GATING) |
-| `TG_JUDGE_CHECKOV` | `true` | Security judge (GATING) |
-| `TG_JUDGE_TRIVY` | `false` | IaC + container image advisory |
-| `TG_JUDGE_SEMGREP` | `false` | SAST advisory |
-| `TG_JUDGE_TRUFFLEHOG` | `false` | Secret scan advisory |
-| `TG_JUDGE_CONFTEST` | `false` | OPA policy on plan JSON advisory |
-| `TG_JUDGE_TERRATEST` | `false` | Real-AWS integration test advisory |
+Set a **gating** variable to `false` to turn that judge off. Set an **advisory** variable to
+`true` to turn it on. Anything else leaves the default.
 
-### GitLab CI
-Settings → CI/CD → Variables (same variable names).
+```mermaid
+flowchart TD
+    Q{"Which kind of judge?"} -->|gating| G{"variable == 'false' ?"}
+    Q -->|advisory| A{"variable == 'true' ?"}
+    G -->|yes| OFF["skipped — SKIPPED line in the log"]
+    G -->|no or unset| ON["runs and can fail the build"]
+    A -->|yes| RUN["runs, never blocks"]
+    A -->|no or unset| SKIP["skipped"]
+```
 
-### Via `env.example`
+Where to set them:
+
+| Provider | Location | Syntax |
+| --- | --- | --- |
+| GitHub | Settings → Secrets and variables → Actions → **Variables** | name + value |
+| GitLab | Settings → CI/CD → **Variables** | name + value |
+| Reference | `infra/env.example` (commented) | documentation only; not exported to the shell |
+
+> **Known gap — "Run workflow" inputs do nothing.** `controls-plan-apply.yml` declares
+> `workflow_dispatch` inputs for five judges, but every step's `if:` reads `vars.TG_JUDGE_*`
+> and none read `inputs.*`, so values typed into the *Run workflow* form are ignored. Conftest
+> and Terratest have no input at all. To change a judge for one run today, change the repo
+> variable. Wiring the inputs needs an expression such as
+> `inputs.TG_JUDGE_X || vars.TG_JUDGE_X` on each step, which I have not changed because it can
+> only be verified by running the workflow on GitHub.
+
+`TG_CI_PROVIDER` selects the whole CI side (`auto`/`github` → GitHub Actions, `gitlab` →
+GitLab CI, anything else disables both and fails closed). See the root [README](README.md) §3.
+
+## 2. Turning a control off
+
+Use the `gena` CLI ([cli.md](cli.md)); it records the change in a reviewable file instead of
+deleting code.
 
 ```bash
-# ---- Modular DevSecOps judges (CI pipeline, plan stage) ----
-# Each judge is independently toggleable. Gating judges default to ON; advisory
-# judges default to OFF. Set to "false" to disable a gating judge, or "true"
-# to enable an advisory judge. These are read as repo/CI variables, not shell
-# exports — but are documented here for reference.
-#
-# GitHub: Settings → Secrets and variables → Actions → Variables
-# GitLab: Settings → CI/CD → Variables
-#
-# TG_JUDGE_TFLINT=true          # lint (GATING — fails build on error)
-# TG_JUDGE_CHECKOV=true         # security (GATING — fails build on error)
-# TG_JUDGE_TRIVY=false          # IaC + container (ADVISORY — never blocks)
-# TG_JUDGE_SEMGREP=false        # SAST (ADVISORY — never blocks)
-# TG_JUDGE_TRUFFLEHOG=false     # secret scan (ADVISORY — never blocks)
+gena modules list                              # what exists, and its status
+gena modules disable bunny/pullzone-controls   # CI skips it (infra/.gena-state.json)
+gena leafs disable aws/scp-baseline            # terragrunt run-all stops seeing it
+gena leafs enable  aws/scp-baseline            # put it back
+```
+
+| Target | Mechanism | Who honours it |
+| --- | --- | --- |
+| Module | listed in `infra/.gena-state.json` | the tflint loop in both CIs |
+| Leaf | `terragrunt.hcl` ↔ `terragrunt.hcl.disabled` | `terragrunt run-all` |
+
+Disabling a module does **not** skip its tests: `tests/run_all.sh` still sweeps every
+`tests/module/*.sh`. That is deliberate, so a disabled module cannot rot unnoticed.
+
+## 3. Routine checks
+
+```bash
+bash tests/run_all.sh              # structural gates + terraform test, whole library
+bash tests/run_tftests.sh <c>/<m>  # one module's behavioural tests
+bash tests/docs_counts.sh --check  # docs must match the filesystem inventory
+conftest verify --policy infra/.conftest/policies
+```
+
+## 4. Day-2 problems
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `no space left on device` during `terraform init` | every module downloads ~650 MB of providers | `export TF_PLUGIN_CACHE_DIR=$HOME/.terraform.d/plugin-cache`; delete stale `infra/modules/*/*/.terraform` (gitignored, regenerated by `init`) |
+| a gating judge shows green but a step failed | `cmd \| tee` without `pipefail` | GitHub: `defaults.run.shell: bash`; GitLab: `set -o pipefail` (both already set) |
+| `docs_counts.sh --check` fails | a doc states an old module/leaf count | update the number from `bash tests/docs_counts.sh` |
+| Conftest cannot parse the policy | pre-v1 Rego | use `import rego.v1`, `deny contains msg if { … }` |
+| apply refused | no saved plan, or `CONTROL_ALLOW_APPLY` unset | by design: plan first, approve, then apply only `tfplan.binary` |
+
+## 5. Not provisioned yet
+
+- **Infracost** is a documented skip; it needs a credentialed **read-only** estimate environment
+  that does not exist. It is not faked and not wired to fail.
+- **Terratest** is off until a dev AWS account with the permissions in [terratest.md](terratest.md)
+  is provisioned.
+- No live `apply`/`plan` against a real cloud has been exercised in this repository; behaviour is
+  proven with mocked `terraform test` runs, so first use in a real account should be a `plan`.

@@ -1,171 +1,166 @@
-# Judges — Modular DevSecOps Pipeline (build.mdc §2.5 / §6.3)
+# Judges — modular DevSecOps pipeline (build.mdc §2.5 / §6.3)
 
-This document explains every judge that runs in the plan stage of the two-stage
-CI pipeline (`.github/workflows/controls-plan-apply.yml` / `.gitlab/ci/defaults.yml`).
+Every judge below runs in the **plan stage** of the two-stage pipeline
+(`.github/workflows/controls-plan-apply.yml` and `.gitlab/ci/defaults.yml`). A judge is
+either **GATING** (a failure blocks the plan from reaching a reviewer) or **ADVISORY**
+(reported, never blocks).
 
-## Quick Start: Enabling Judges
+```mermaid
+flowchart LR
+    PR["Pull request"] --> T["Test suites (always)<br/>run_all.sh · go test · hook tests"]
+    T --> G
+    subgraph G["GATING — default ON"]
+        direction TB
+        TF["tflint"] ~~~ CK["Checkov"] ~~~ CF["Conftest<br/>policy unit tests + deny rules"]
+    end
+    G --> A
+    subgraph A["ADVISORY — default OFF"]
+        direction TB
+        TR["Trivy"] ~~~ SG["Semgrep"] ~~~ TH["TruffleHog"] ~~~ TT["Terratest<br/>(needs AWS dev creds)"]
+    end
+    A --> P["terragrunt plan → SHA-256 → human review"]
+    X["Infracost<br/>documented skip"] -.-> P
+```
 
-### GitHub Actions (5 minutes)
+| Judge | Posture | Variable (default) | Needs credentials? |
+| --- | --- | --- | --- |
+| Test suites (`run_all.sh`, `go test`, hook tests) | **GATING**, always on | — | no |
+| tflint | **GATING** | `TG_JUDGE_TFLINT` (`true`) | no |
+| Checkov | **GATING** | `TG_JUDGE_CHECKOV` (`true`) | no |
+| Conftest | **GATING** | `TG_JUDGE_CONFTEST` (`true`) | no |
+| Trivy | advisory | `TG_JUDGE_TRIVY` (`false`) | no |
+| Semgrep | advisory | `TG_JUDGE_SEMGREP` (`false`) | no |
+| TruffleHog | advisory | `TG_JUDGE_TRUFFLEHOG` (`false`) | no |
+| Terratest | advisory | `TG_JUDGE_TERRATEST` (`false`) | **yes** (dev account) |
+| Infracost | documented skip | — | **yes** (not provisioned) |
 
-1. Go to **Settings → Secrets and variables → Actions → Variables**
-2. Add the following repository variables:
+Set a gating variable to `false` to switch that judge off; set an advisory variable to `true`
+to switch it on. The same names work as GitHub *Variables* and GitLab *CI/CD variables*.
+
+## Quick start
 
 ```text
-TG_JUDGE_TFLINT=true
-TG_JUDGE_CHECKOV=true
-TG_JUDGE_TRIVY=true
-TG_JUDGE_SEMGREP=true
-TG_JUDGE_TRUFFLEHOG=true
-TG_JUDGE_CONFTEST=true
-TG_JUDGE_TERRATEST=true
+# GitHub: Settings → Secrets and variables → Actions → Variables
+# GitLab: Settings → CI/CD → Variables
+TG_JUDGE_TRUFFLEHOG=true      # turn on one advisory judge
+TG_JUDGE_CONFTEST=false       # turn off one gating judge (not recommended)
 ```
 
-3. Push a change to `main` — the pipeline will run with all judges enabled.
+Enable advisory judges **one at a time** and read their output before adding the next:
+TruffleHog (secrets in history) first, then Trivy, then Semgrep. Leave Terratest off until a
+dev AWS account with the permissions in `terratest.md` exists.
 
-### GitLab CI (5 minutes)
-
-1. Go to **Settings → CI/CD → Variables**
-2. Add the following variables:
-
-```text
-TG_JUDGE_TFLINT=true
-TG_JUDGE_CHECKOV=true
-TG_JUDGE_TRIVY=true
-TG_JUDGE_SEMGREP=true
-TG_JUDGE_TRUFFLEHOG=true
-TG_JUDGE_CONFTEST=true
-TG_JUDGE_TERRATEST=true
-```
-
-3. Push a change to any branch — the pipeline will run with all judges enabled.
-
-## Enabling Judges: Step-by-Step
-
-### 1. Enable the gating judges (always on by default)
-
-```bash
-# GitHub: Settings → Secrets and variables → Actions → Variables → Add variable
-# GitLab: Settings → CI/CD → Variables → Add variable
-
-# Enable the two gating judges:
-TG_JUDGE_TFLINT=true
-TG_JUDGE_CHECKOV=true
-```
-
-### 2. Enable advisory judges one at a time
-
-Start with the highest-ROI judge first:
-
-```bash
-# 1. Secret scanning (TruffleHog) — catchphish/keys in git history
-TG_JUDGE_TRUFFLEHOG=true
-
-# 2. IaC + container scanning (Trivy)
-TG_JUDGE_TRIVY=true
-
-# 3. Custom SAST rules (Semgrep)
-TG_JUDGE_SEMGREP=true
-
-# 4. OPA policies on plan JSON (Conftest)
-TG_JUDGE_CONFTEST=true
-
-# 5. Real-AWS integration tests (Terratest)
-TG_JUDGE_TERRATEST=true  # requires AWS dev account
-```
-
-### 2. Verify via the UI
-
-- **GitHub**: Check the "advisory-<run_id>" artifact after a plan run
-- **GitLab**: Check the `reports/` directory in the job artifacts
-- **Terratest**: Check `reports/terratest.out` for deployment results
-
-## Judge Details
+## Judge details
 
 ### tflint (GATING)
-- **What it does**: Runs `tflint init` + `--module` against all 34 validated modules (the count `tests/run_all.sh` reports)
-- **Fails the pipeline** on any error
-- **Uses**: `.tflint.hcl` (preset = recommended + cloud rulesets)
-- **Why it matters**: Catches formatting, deprecation, and provider-misuse errors before they reach Checkov or the runner
+- Runs `tflint --init`, then `tflint --module` for every directory under `infra/modules/*/*`,
+  skipping any module disabled with `gena modules disable` (`infra/.gena-state.json`).
+- Config: `.tflint.hcl` (terraform ruleset `recommended`, plus the aws, google and azurerm
+  rulesets). There is no ruleset for oci, cloudflare, github, alicloud, tencent or bunny;
+  those modules get the bundled terraform ruleset only.
+- To accept a finding, add a per-resource `# tflint-ignore: <rule>` comment **with a written
+  reason** in the same PR.
 
 ### Checkov (GATING)
-- **What it runs**: Pinned `bridgecrew/checkov@sha256:68da9ede...` with `--config-file .checkov.yml`
-- **Scans**: `-d /tf/infra/modules` every module directory
-- **No `--soft-fail`**: unlisted findings block the merge
-- **8 intentional skips**: live in `.checkov.yml skip-check` with written reasons
-- **Why it matters**: The calibrated security gate; 44 passed / 8 intentional skips (from `.checkov.yml` calibration header, BASELINED 2026-11-26)
+- Pinned image `bridgecrew/checkov@sha256:68da…` with `--config-file .checkov.yml`, scanning
+  `infra/modules`. There is **no** `--soft-fail`: an unlisted finding blocks the merge.
+- Baseline (2026-11-26): 44 passed, 8 intentional skips, each with its reason in
+  `.checkov.yml`. To accept a new finding, add its ID there with a reason in the same PR.
 
-### Trivy (ADVISORY)
-- **What it runs**: `aquasec/trivy-action` against `./infra/modules`
-- **Scans**: config (IaC) + container images referenced in CI runner
-- **Outputs**: SARIF; never blocks the build
-- **Why it matters**: Defense-in-depth — catches image vulns and config issues Checkov may miss
+### Conftest (GATING)
+Two parts, because they need different things:
 
-### Semgrep (ADVISORY)
-- **What it runs**: `returntocorp/semgrep-action` with `>returntocorp/semgrep-hcl`
-- **Can be extended** with `.infra/.semgrep/rules/controls-as-code.yaml`
-- **Outputs**: SARIF; never blocks
-- **Why it matters**: Custom HCL rules (no-hardcoded-account-id, etc.)
+1. **Policy unit tests** — `conftest verify --policy infra/.conftest/policies` runs
+   `controls-as-code_test.rego` against mock plan JSON. Hermetic, no credentials, **always runs
+   and gates**. These prove the rules themselves are correct (public ACLs, wildcard IAM
+   actions and untagged FinOps budgets are denied; compliant input is not).
+2. **Real-plan evaluation** — `conftest test` over any `tfplan.json` present. A `deny` hit fails
+   the job; a `warn` is reported only. When no plan JSON exists (the read-only stage has no
+   credentials to plan with) this part is skipped and says so in `reports/conftest.out`.
 
-### Conftest (ADVISORY)
-- **What it does**: Downloads `conftest_1.0.0_Linux_x86_64`, runs against every plan JSON
-- **Policies live** in `infra/.conftest/policies/*.rego`
-- **Evaluates**: `terraform show -json tfplan.binary` output
-- **Why it matters**: Express fail-closed rules as Rego that are hard in Semgrep (e.g. mandatory tag presence, taggable resource checks)
+Rules that **deny**: public S3 ACLs, wildcard (`*`) IAM actions, and FinOps budgets
+(`aws_budgets_budget`, `oci_budget_budget`) missing any of the four mandatory tags.
+Rules that only **warn**: missing tags on a small set of taggable AWS resources, and KMS keys
+without rotation. See `conftest-semgrep.md` for how to run and extend them.
 
-### Terratest (ADVISORY, needs AWS dev creds)
-- **What it runs**: `go test -v -timeout 30m ./...` in `test/terratest/`
-- **Deploys**: **real** resources to a dev AWS account
-- **3 tests**: `TestSCPDenyBaseline`, `TestCloudTrailOrg`, `TestIdentityOIDC`
-- **Why it matters**: Validates actual cloud behavior; cannot run without valid AWS credentials limited to a dev account only
+> The pipeline previously downloaded Conftest from `instrumenta/conftest` v1.0.0, which now
+> returns HTTP 404, and the Rego used pre-v1 syntax that conftest 0.71 cannot parse — so the
+> judge could never have run. It now installs `open-policy-agent/conftest` 0.71.1 and the
+> policy is Rego v1 with 14 unit tests.
 
-## Current oversight reality (grounded from the filesystem, 2026-11-28)
+### Trivy (advisory)
+`aquasecurity/trivy-action` (GitHub) or `aquasec/trivy` (GitLab) in `config` mode over
+`infra/modules`, HIGH and CRITICAL only, SARIF output. Never blocks.
 
-| Oversight | Result today |
+### Semgrep (advisory)
+Runs the registry HCL ruleset with SARIF output. Never blocks.
+
+**Known gap:** the repo's own rules in `infra/.semgrep/rules/controls-as-code.yaml` are **not
+passed to Semgrep** by either pipeline (no `--config` pointing at that file), so today only the
+registry rules run. Semgrep is also not installed on the maintainer machine, so these custom
+rules have not been executed here. Treat them as unverified until a run confirms they match;
+note their `paths.include` globs (`infra/modules/**.tf`) are written without a slash and should
+be checked against real Semgrep path-matching before this judge is promoted.
+
+### TruffleHog (advisory)
+Filesystem and history secret scan; never blocks. Authoritative secret scanner; the Semgrep
+secret rule is only a cheap backstop.
+
+### Terratest (advisory, needs AWS dev credentials)
+`go test -v -timeout 30m ./...` inside `test/terratest/` (its own Go module). Deploys real
+resources to a dev account. See `terratest.md`.
+
+### Infracost (documented skip)
+Pricing needs cloud credentials, which stage 1 deliberately lacks (no static keys, build.mdc
+§7.1). Until a credentialed **read-only** estimate environment exists, the job prints that it
+was skipped. It is not wired to fail and is not faked. See `infracost.yml`.
+
+## Reading a judge result
+
+| Where | What |
 | --- | --- |
-| `run_all.sh` (our contract suite — LAST reviewer) | 34 modules / 41 leafs pass |
-| `tflint` (GATING, default ON) | loops `infra/modules/*/*` via `.tflint.hcl` in both CIs; skips disabled modules from the registry |
-| `Checkov` (GATING, default ON) | 44 passing / 8 intentional skips (`.checkov.yml` calibration header, BASELINED 2026-11-26); flags are *not* soft-fail |
-| `conftest` / `semgrep` / `trivy` / `trufflehog` / `infracost` | advisory or documented-skip; never gate the build |
-| Commit gate for any budget module | plan fails if `required_tags` are not all present (C3); plan fails if only a subset of tags is supplied (C4 partial fixtures); `allow_unattributed=true` is the only way to render a null budget evidence ID |
+| GitHub | the `advisory-<run_id>` artifact: `reports/*.out`, `results.sarif`, `trivy-results.sarif` |
+| GitLab | job artifacts under `reports/` |
+| Conftest | `reports/conftest.out` (unit-test summary, then any deny/warn) |
+| Contract suite | `reports/contract-suite.out` — last lines give the live inventory |
 
-## What it takes to tighten things up (so claims don't drift from gibberish)
+## Two pipeline facts worth knowing
 
-1. **The tflint gate is already on** — the drift was in these docs, not the code. Keep the
-   "34 modules / 41 leafs" count in `run_all.sh` synced with `docs/README.md` §10 and this table.
-2. **Conftest/Semgrep promotion** — convert the tagging rule from a plan-JSON mirror
-   (conftest — advisory) into a build-ready `.rego` policy that fails the pipeline — the
-   module-level `precondition` is already the hard gate, so promotion cost is only doc + CI toggle.
-3. **Rematerialize this table from CI output** — make `run_all.sh` print the module/leaf counts
-   it just validated and paste those numbers here verbatim, instead of maintaining a prose count by hand.
-4. **Keep the FinOps tag forms honest per provider** — AWS native `tags`, OCI `freeform_tags`,
-   GCP/Azure evidence outputs. Any future provider tag claim should be validated against the
-   provider schema (as this one was) before it lands in docs.
+- **Failures must not be masked by `| tee`.** GitHub's default shell is `bash -e` without
+  `pipefail`, so `cmd | tee file` returns `tee`'s exit code and a failing gate would show green.
+  The workflow sets `defaults.run.shell: bash` (which adds `pipefail`), and GitLab runs
+  `set -o pipefail` before the judges.
+- **Test suites are not judges.** `run_all.sh`, `go test ./...` and both hook tests run first
+  and always; a failure there stops the run before any judge.
 
-## Enabling a Judge (one-liner)
+## Current oversight
 
-```bash
-# GitHub: Settings → Secrets and variables → Actions → Variables → key/value pair
-# GitLab: Settings → CI/CD → Variables → key/value pair
+Counts come from `bash tests/docs_counts.sh`, and `bash tests/docs_counts.sh --check` fails if a
+doc states a different number. Run `bash tests/run_all.sh` for the live figures.
 
-# Example: enable everything
-TG_JUDGE_TFLINT=true
-TG_JUDGE_CHECKOV=true
-TG_JUDGE_TRIVY=true
-TG_JUDGE_SEMGREP=true
-TG_JUDGE_TRUFFLEHOG=true
-TG_JUDGE_CONFTEST=true
-TG_JUDGE_TERRATEST=true
-```
-
-## What to Watch After Enabling
-
-- Check the **SARIF artifacts** uploaded to the run: `trivy-results.sarif`, `semgrep-results.sarif`, `reports/conftest.out`
-- For Terratest: inspect `reports/terratest.out` — it deploys real resources; failures mean a resource configuration issue in the dev account
-- If a judge consistently flags false positives, add the finding ID to the `.checkov.yml skip-check` list (with written reason) or adjust the Semgrep / Conftest rule
+| Oversight | Result |
+| --- | --- |
+| Contract suite + per-module `terraform test` | every module passes; inventory printed on the last line |
+| Conftest policy unit tests | 14/14 |
+| tflint, Checkov | gating; Checkov baseline 44 passed / 8 intentional skips |
+| FinOps budget modules | plan fails if any of the four `required_tags` is missing (C3) or only some are given (C4); `allow_unattributed = true` is the only way to get a null `budget_id` |
 
 ## Troubleshooting
 
-- **Conftest: `command not found`** — ensure the download URL matches your arch; the template uses `v1.0.0_Linux_x86_64.tar.gz`
-- **Semgrep: `no rules match`** — check `.infra/.semgrep/rules/controls-as-code.yaml` patterns; they are prefix-matched against `.tf` files in `infra/modules/`
-- **Terratest: `context canceled`** — the dev account credentials may have timed out; re-run with fresh OIDC or AWS env vars
-- **All judges: `continue-on-error: true`** means no judge ever blocks the pipeline by itself; only gating judges (tflint, Checkov) can fail the build
+- **Conftest: parse errors** — policies must be Rego v1 (`import rego.v1`, `contains`/`if`).
+  Check with `conftest verify --policy infra/.conftest/policies`.
+- **Conftest: nothing evaluated** — no `tfplan.json` exists; the unit tests still gate.
+- **Semgrep: no rules match** — expected today, see the known gap above.
+- **Terratest: `context canceled`** — dev-account credentials expired; re-run with fresh OIDC.
+- **A gating judge "passes" but should not** — look for a `| tee` without `pipefail`.
+- **Disk full during `init`** — every module downloads ~650 MB of providers; set
+  `TF_PLUGIN_CACHE_DIR=$HOME/.terraform.d/plugin-cache` (the test scripts already do).
+
+## Promoting an advisory judge to gating
+
+1. Run it for a while with the variable on and read the artifacts.
+2. Fix or explicitly accept (with a written reason) every finding.
+3. Remove its `continue-on-error` / `|| true`, flip its default to on in **both** CIs, and
+   update the table at the top of this file and `admin-operations.md`.
+4. Add a test that proves it fails on a known-bad input — a gating judge nobody has seen fail
+   is not yet a gate.

@@ -1,96 +1,111 @@
-# Terratest — Integration Tests for Critical Controls (build.mdc §6)
+# Terratest — integration tests against a real AWS dev account (build.mdc §6)
 
-**Terratest** is a Go test framework that deploys **real** Terraform modules to a
-dev AWS account and asserts the expected outcomes. These tests are **advisory**
-(`TG_JUDGE_TERRATEST`) — they never gate the pipeline, but provide end-to-end
-validation that the HCL controls actually work.
+Terratest is a Go framework that **applies a real module to a dev AWS account, asserts on the
+result, and destroys it**. It is the only layer here that talks to a real cloud, which is why it
+is **advisory** (`TG_JUDGE_TERRATEST`, default off) and never gates the pipeline.
 
-## Test Suite (3 tests)
+```mermaid
+sequenceDiagram
+    participant CI as CI / developer
+    participant TT as go test (test/terratest)
+    participant TF as terraform (module under test)
+    participant AWS as AWS dev account
+    CI->>TT: go test -v -run TestX ./...
+    TT->>TF: InitAndApply (unique names)
+    TF->>AWS: create real resources
+    TT->>TF: read outputs
+    TT->>AWS: SDK calls (DescribeTrails, GetKeyRotationStatus…)
+    AWS-->>TT: actual state
+    TT->>TT: assert
+    Note over TT,TF: defer terraform.Destroy — runs even when an assertion fails
+    TT->>TF: Destroy
+    TF->>AWS: delete resources
+```
 
-| Test | Module | What it Validates | Run |
-|------|--------|-------------------|-----|
-| `TestSCPDenyBaseline` | `aws/scp-deny-baseline` | SCP contains deny actions, no FullAWSAccess | `go test -v -run TestSCPDenyBaseline ./...` |
-| `TestCloudTrailOrg` | `aws/cloudtrail-org` | Multi-region org trail, KMS-encrypted, log file validation | `go test -v -run TestCloudTrailOrg ./...` |
-| `TestIdentityOIDC` | `aws/identity-oidc` | Read role always exists; write role off by default; OIDC provider exists | `go test -v -run TestIdentityOIDC ./...` |
+## How it relates to `terraform test`
+
+| | `terraform test` (every module) | Terratest (3 modules) |
+| --- | --- | --- |
+| Cloud | `mock_provider`, nothing real | real AWS dev account |
+| Credentials | none | required |
+| Proves | the module's own rules and the provider's schema validation | the control actually works in AWS |
+| Speed | seconds | minutes; `-timeout 30m` |
+| Gate | yes | no (advisory) |
+
+Run `terraform test` first (`bash tests/run_all.sh`); use Terratest to confirm behaviour a mock
+cannot show, such as "the trail is really multi-region" or "key rotation is really on".
+
+## The tests
+
+`test/terratest/` is its **own Go module** (`gena-ai/terratest`, `go 1.22`), separate from the
+CLI's module, so the repo-root `go test ./...` never runs it.
+
+| Test | Module | Asserts |
+| --- | --- | --- |
+| `TestSCPDenyBaseline` | `aws/scp-deny-baseline` | policy ID exists; document contains `iam:*` and `sts:*`; does **not** contain `FullAWSAccess` |
+| `TestCloudTrailOrg` | `aws/cloudtrail-org` | trail is multi-region **and** organization; log-file validation on; actively logging; KMS key rotation on; trail encrypted with a KMS key |
+| `TestIdentityOIDC` | `aws/identity-oidc` | read role ARN present; write role ARN **empty** while `enable_elevated_role = false`; OIDC provider ARN present |
+
+Each test applies with a `defer terraform.Destroy(...)`, and the SCP and CloudTrail tests add a
+`random.UniqueId()` to the policy or trail name so parallel runs do not collide.
 
 ## Prerequisites
 
-1. **AWS dev account** — never run against prod. The tests create real SCP,
-   IAM roles, CloudTrail trails, S3 buckets, and KMS keys.
+1. A **dev** AWS account. Never point this at production: the tests create a real SCP, IAM roles
+   and an OIDC provider, a CloudTrail trail, an S3 bucket and a KMS key.
+2. Credentials via an OIDC role (preferred) or `AWS_*` environment variables.
+3. Permissions in that account: `organizations:*`, `iam:*`, `cloudtrail:*`, `s3:*`, `kms:*`.
+   `TestSCPDenyBaseline` and `TestCloudTrailOrg` additionally need the account to be the
+   **management account** of an AWS Organization, because they create an SCP and an
+   organization trail.
 
-2. **Credentials** — one of:
-   - OIDC role for the CI runner (recommended), or
-   - `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the CI environment
+## Run
 
-3. **Permissions** on the dev account:
-   - `organizations:*` (for SCP)
-   - `iam:*` (for roles + policies)
-   - `cloudtrail:*` (for trail creation)
-   - `s3:*` (for bucket + versioning)
-   - `kms:*` (for key creation + rotation)
-
-4. **Local test run**:
-   ```bash
-   export AWS_PROFILE=dev-admin
-   export AWS_DEFAULT_REGION=us-east-1
-   cd test/terratest && go test -v -run TestSCPDenyBaseline ./...
-   ```
-
-## Test Details
-
-### TestSCPDenyBaseline
-- Deploys `modules/aws/scp-deny-baseline` with `deny_actions = [iam:*, organizations:LeaveOrganization, ...]`
-- Asserts the rendered SCP JSON contains `iam:*` and `sts:*`
-- Asserts the SCP does **not** contain `FullAWSAccess` (build.mdc §10 anti-pattern)
-- **Cleanup**: `terraform destroy` runs automatically via `defer`
-
-### TestCloudTrailOrg
-- Deploys `modules/aws/cloudtrail-org` with `enable_key_rotation = true`
-- Asserts the trail is `is_multi_region_trail = true` and `is_organization_trail = true`
-- Asserts `log_file_validation_enabled = true`
-- Asserts KMS key rotation is enabled via `kms.GetKeyRotationStatus`
-- Asserts the trail S3 bucket is KMS-encrypted with the expected key
-- **Cleanup**: `terraform destroy` runs automatically via `defer`
-
-### TestIdentityOIDC
-- Deploys `modules/aws/identity-oidc` with `enable_elevated_role = false`
-- Asserts the read-only (triagero) role ARN is present
-- Asserts the write (apply) role ARN is **empty** when elevated is off
-- Asserts the OIDC provider ARN is present (keyless identity)
-- **Cleanup**: `terraform destroy` runs automatically via `defer`
-
-## Adding a New Terratest
-
-1. Create `test/terratest/<name>_test.go` following the pattern of the existing 3 tests
-2. Set `terraformOptions.TerraformDir` to `../../infra/modules/<cloud>/<name>`
-3. Set the `Vars` map to match the module's input variables
-4. Add `terraform.OutputRequired` / `terraform.Output` calls for the outputs you want to assert
-5. Add `terraform.Destroy(t, terraformOptions)` in a `defer`
-6. Run `go test -v -run Test<Name> ./...`
-7. Enable via CI: `TG_JUDGE_TERRATEST=true`
-
-## CI Integration
-
-Enable with:
-```text
-TG_JUDGE_TERRATEST=true
+```bash
+export AWS_PROFILE=dev-admin
+export AWS_DEFAULT_REGION=us-east-1
+cd test/terratest
+go test -v -run TestIdentityOIDC ./...      # one test
+go test -v -timeout 30m ./...               # all three
 ```
 
-The test job prints:
-```
-## Integration judge: Terratest (ADVISORY — needs AWS dev creds)
-Requires AWS dev credentials (OIDC or AWS_* env). See docs/terratest.md.
-```
+In CI set `TG_JUDGE_TERRATEST=true`; output is saved to `reports/terratest.out`. The job
+swallows the exit code (`|| true`), so a Terratest failure appears in the log but does not fail
+the pipeline.
 
-Output is captured in `reports/terratest.out` (artifact, 7-day retention).
-Failures appear in the job log but **do not block** the pipeline.
+## Adding a test
 
-## Notes
+1. Add `test/terratest/<name>_test.go`, following an existing test.
+2. Set `TerraformDir` to `../../infra/modules/<cloud>/<name>`.
+3. In `Vars`, use **exactly** the module's declared variable names. A name that is not declared
+   fails at apply with "Value for undeclared variable"; the CloudTrail test passed
+   `kms_deletion_window` (the variable is `kms_deletion_window_in_days`) and so could never have
+   run. Check yours with `grep '^variable' infra/modules/<cloud>/<name>/variables.tf`.
+4. `defer terraform.Destroy(t, options)` **before** `InitAndApply`.
+5. Assert on outputs, and on the real resource through the AWS SDK where an output cannot prove it.
+6. `cd test/terratest && go vet ./... && gofmt -l .` must be clean.
 
-- Terratest uses `terraform destroy` in a `defer` hook, but if the run fails
-  part-way the resources may be left in a partially-deleted state. The dev admin
-  should periodically `cd test/terratest && terraform destroy` to clean up.
-- The tests are idempotent via `random.UniqueId()` — parallel runs use unique
-  suffixes to avoid state collisions.
-- Do **not** enable `TG_JUDGE_TERRATEST` until a dev AWS account with the
-  required permissions is provisioned.
+## Cleanup after an interrupted run
+
+`defer Destroy` runs when an assertion fails, but not if the process is killed.
+
+**These tests apply in the real module directory**, not a temporary copy: `TerraformDir` points
+straight at `infra/modules/<cloud>/<name>`. Two consequences:
+
+- Local state (`terraform.tfstate`, gitignored) is written **inside that module directory**. After
+  an interrupted run, recover with `cd infra/modules/<cloud>/<name> && terraform destroy` using the
+  same `-var` values the test passed, **before** running the test again.
+- A Terratest run and `bash tests/run_all.sh` both use that directory (`init -backend=false`), so
+  do not run them at the same time.
+
+If the state file is gone, find leftovers by name in the console: SCPs named
+`acme-dev-scp-deny-*`, trails named `acme-dev-org-audit-*` with their
+`acme-dev-cloudtrail-<account>` bucket and KMS key, and the `acme-dev-triagero` role with its OIDC
+provider. (Switching `TerraformDir` to a `test_structure.CopyTerraformFolderToTemp` copy would
+remove this hazard; it is not done yet.)
+
+## Status
+
+These tests have **not been run against a real account** in this repository (no dev account is
+provisioned), so treat them as unproven until a run passes. Do not enable `TG_JUDGE_TERRATEST`
+until one exists.

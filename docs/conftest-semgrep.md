@@ -1,81 +1,128 @@
-# Conftest + Semgrep — Advisory DevSecOps Judges (build.mdc §2.5 / §6.3)
+# Conftest + Semgrep (build.mdc §2.5 / §6.3)
 
-These judges are **off by default** (`TG_JUDGE_CONFTEST=false`, `TG_JUDGE_SEMGREP=false`).
-Enable them individually via repo CI variables (GitHub: Settings → Variables;
-GitLab: Settings → CI/CD → Variables).
+| Judge | Posture | Variable (default) | Where the rules live |
+| --- | --- | --- | --- |
+| **Conftest** (OPA/Rego on the plan) | **GATING** | `TG_JUDGE_CONFTEST` (`true`) | `infra/.conftest/policies/` |
+| **Semgrep** (HCL static rules) | advisory, off | `TG_JUDGE_SEMGREP` (`false`) | `infra/.semgrep/rules/controls-as-code.yaml` |
 
-## Conftest (OPA policy on `terraform show -json` plan)
+Why two engines? Semgrep matches *source text*, so it cannot reliably say "this resource is
+**missing** a tag". Conftest evaluates the **plan JSON**, where every resource and its final
+attribute values are explicit, so absence checks are easy. Use each for what it is good at.
 
-**Purpose:** Express fail-closed requirements as Rego rules that are hard to
-encode in Semgrep or tflint. Policies live in `infra/.conftest/policies/*.rego`.
+## Conftest
 
-### Running Locally
+```mermaid
+flowchart LR
+    P["terragrunt plan<br/>-out=tfplan.binary"] --> J["terraform show -json<br/>→ tfplan.json"]
+    J --> C{"conftest test<br/>--policy infra/.conftest/policies"}
+    C -->|"deny[...]"| F["❌ job fails"]
+    C -->|"warn[...]"| W["⚠️ reported only"]
+    C -->|"no hits"| OK["✅ pass"]
+    U["controls-as-code_test.rego"] --> V{"conftest verify"}
+    V -->|"always runs, no plan needed"| G["gating unit tests"]
+```
+
+Two entry points:
+
+| Command | Needs a plan? | Gates? | Proves |
+| --- | --- | --- | --- |
+| `conftest verify --policy infra/.conftest/policies` | no (mock JSON in the `_test.rego`) | **yes** | the rules are correct |
+| `conftest test --policy infra/.conftest/policies <tfplan.json>` | yes | `deny` fails, `warn` does not | your actual plan complies |
+
+### Run it locally
 
 ```bash
-# Convert saved plan to JSON (no cloud creds needed):
-find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \;
+# 1. Policy unit tests (fast, no cloud, no plan)
+conftest verify --policy infra/.conftest/policies
+#   14 tests, 14 passed, 0 warnings, 0 failures ...
 
-# Evaluate all .rego policies:
-conftest test --policy infra/.conftest/policies --all-namespaces <tfplan.json>
+# 2. Evaluate a real plan
+cd infra/envs/dev/aws/finops-budget
+terragrunt plan -out=tfplan.binary
+terraform show -json tfplan.binary > tfplan.json
+conftest test --policy ../../../../.conftest/policies --all-namespaces tfplan.json
 ```
 
-### GitHub Actions Judge
+Install with `brew install conftest`, or download from
+<https://github.com/open-policy-agent/conftest/releases> (CI pins **0.71.1**). The project used
+to live at `instrumenta/conftest`; that v1.0.0 download URL now returns 404.
 
-```yaml
-- name: "Policy judge: Conftest (ADVISORY)"
-  if: ${{ vars.TG_JUDGE_CONFTEST == 'true' }}
-  id: conftest
-  continue-on-error: true
-  run: |
-    echo "## Policy judge: Conftest (ADVISORY)" >> "$GITHUB_STEP_SUMMARY"
-    wget -q https://github.com/instrumenta/conftest/releases/download/v1.0.0/conftest_1.0.0_Linux_x86_64.tar.gz -O /tmp/conftest.tar.gz
-    tar -xzf /tmp/conftest.tar.gz -C /tmp conftest
-    mkdir -p reports
-    (cd infra && terragrunt run-all plan -out=tfplan.binary 2>/dev/null || true)
-    find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \; 2>/dev/null || true
-    find infra -name tfplan.json -exec /tmp/conftest test --policy infra/.conftest/policies --all-namespaces {} \; 2>&1 | tee reports/conftest.out || true
-    echo "Conftest complete (advisory)." >> "$GITHUB_STEP_SUMMARY"
+### What the policy does
+
+| Rule | Level | Triggers on |
+| --- | --- | --- |
+| Public S3 ACL | **deny** | `aws_s3_bucket_acl` with `public-read` or `public-read-write` |
+| Wildcard IAM action | **deny** | `aws_iam_policy` whose JSON has `Action: "*"` (string or list) |
+| FinOps budget missing a tag | **deny** | `aws_budgets_budget` (`tags`) or `oci_budget_budget` (`freeform_tags`) lacking any of `owner`, `cost-center`, `data-classification`, `compliance` |
+| Missing tag on taggable AWS resource | warn | `aws_cloudtrail`, `aws_kms_key`, `aws_iam_role`, `aws_organizations_policy`, `aws_s3_bucket` |
+| KMS key without rotation | warn | `aws_kms_key` with `enable_key_rotation` false or absent |
+| Baseline evidence | pass | SCP present; `-triagero` read role present |
+
+**What it cannot check.** `allow_unattributed = true` (C4) makes the budget resource `count = 0`,
+so no budget appears in the plan and there is nothing to inspect. That guard is enforced by each
+FinOps module's `terraform test` runs and by the null `budget_id` output, not by Rego.
+GCP and Azure budgets also have no resource tags, so they are not covered here.
+
+### Write or change a rule
+
+Policies use **Rego v1** (`import rego.v1`; rules are `deny contains msg if { … }`). Add the rule
+to `controls-as-code.rego` **and** a passing and a failing case to `controls-as-code_test.rego`:
+
+```rego
+# controls-as-code.rego
+deny contains msg if {
+	some resource in input.resource_changes
+	resource.type == "aws_s3_bucket_acl"
+	acl := object.get(resource.change.after, "acl", "")
+	acl in {"public-read", "public-read-write"}
+	msg := sprintf("S3 bucket ACL %s is public (%s)", [resource.name, acl])
+}
+
+# controls-as-code_test.rego
+test_public_acl_denied if {
+	p := {"resource_changes": [{"type": "aws_s3_bucket_acl", "name": "b",
+	                            "change": {"after": {"acl": "public-read"}}}]}
+	count(controls.deny) == 1 with input as p
+}
+
+test_private_acl_allowed if {
+	p := {"resource_changes": [{"type": "aws_s3_bucket_acl", "name": "b",
+	                            "change": {"after": {"acl": "private"}}}]}
+	count(controls.deny) == 0 with input as p
+}
 ```
 
-### What the Policies Do (in `infra/.conftest/policies/controls-as-code.rego`)
+Always write the **allowed** case as well as the denied one; a rule that denies everything also
+passes a denied-only test. Use `object.get(x, "field", default)` for optional fields so an absent
+attribute is a miss rather than a crash.
 
-- **Deny**: S3 bucket with public ACL (`public-read`, `public-read-write`)
-- **Deny**: IAM policy with wildcard action `*`
-- **Warn**: Resource missing mandatory tag (`owner`, `cost-center`, `data-classification`, `compliance`)
-- **Warn**: FinOps budget using `required_tags` that fails to require all four root
-  mandatory tags (the C3 tagging contract; the module-level `precondition` is the hard
-  gate, this policy is the plan-JSON mirror)
-- **Warn**: FinOps budget with `allow_unattributed = true` (C4 exception — must be an
-  explicit, reviewable leaf decision; only the budget resources are count-gated off,
-  the required-tags contract stays enforced)
-- **Warn**: KMS key without rotation enabled
-- **Pass**: Deny baseline SCP present
-- **Pass**: Read-only (triagero) role present
+### Troubleshooting
+- `rego_parse_error: 'if' keyword is required` means pre-v1 syntax; use `contains` and `if`.
+- `0 tests` from `conftest verify`: test names must start with `test_`.
+- Nothing evaluated in CI: no `tfplan.json` exists; the unit tests still ran and gated.
 
-### Why Conftest?
+## Semgrep (advisory)
 
-Some rules cannot be expressed reliably as Semgrep HCL patterns (e.g. absence
-of mandatory tags, or `prevent_destroy` on irreversible resources). Conftest
-evaluates the Terraform plan JSON and surfaces these gaps.
+Custom rules in `infra/.semgrep/rules/controls-as-code.yaml`:
 
-### GitLab CI Judge
-
-```yaml
-- |
-  if [ "${TG_JUDGE_CONFTEST:-false}" = "true" ]; then
-    echo "## Policy judge: Conftest (ADVISORY)"
-    curl -sSL -o /tmp/conftest.tar.gz https://github.com/instrumenta/conftest/releases/download/v1.0.0/conftest_1.0.0_Linux_x86_64.tar.gz
-    tar -xzf /tmp/conftest.tar.gz -C /tmp conftest
-    (cd infra && terragrunt run-all plan -out=tfplan.binary 2>/dev/null || true)
-    find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \; 2>/dev/null || true
-    find infra -name tfplan.json -exec /tmp/conftest test --policy infra/.conftest/policies --all-namespaces {} \; 2>&1 | tee reports/conftest.out || true
-  else
-    echo "## Policy judge: Conftest (SKIPPED — TG_JUDGE_CONFTEST=false)"
-  fi
-```
-
-### Enabling Conftest
+| Rule id | Severity | Catches |
+| --- | --- | --- |
+| `gena-ai-no-hardcoded-account-id` | ERROR | the placeholder account IDs `111122223333` / `000000000000` in modules |
+| `gena-ai-no-hardcoded-secret` | ERROR | `password`/`token`/`access_key`… assigned a literal of 8+ characters |
+| `gena-ai-sensitive-var-for-tokens` | WARNING | variables named like secrets without `sensitive = true` |
+| `gena-ai-no-auto-approve` | ERROR | `-auto-approve` anywhere |
+| `gena-ai-deny-baseline-first` | ERROR | an allow-all `"*": "*"` statement |
 
 ```bash
-# GitHub: Settings → Secrets and variables → Actions → Variables → key: TG_JUDGE_CONFTEST, value: true
-# GitLab: Settings → CI/CD → Variables → key: TG_JUDGE_CONFTEST, value: true
+semgrep --config infra/.semgrep/rules/controls-as-code.yaml infra
+```
+
+> **Not yet verified.** Neither pipeline passes this rules file to Semgrep (only the registry
+> HCL rules run), and Semgrep is not installed on the maintainer machine, so these rules have
+> not been executed here. The `paths.include` globs (`infra/modules/**.tf`) also need checking
+> against real Semgrep path-matching. Run the command above, confirm each rule fires on a
+> deliberately bad snippet, and add `--config infra/.semgrep/rules/controls-as-code.yaml` to
+> both pipelines before promoting this judge.
+
+Absence checks (a missing tag, a missing `prevent_destroy`) are deliberately **not** Semgrep
+rules; they are enforced by module `precondition`s, `terraform test`, and Conftest.

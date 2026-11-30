@@ -58,6 +58,50 @@ adds the *domain-specific* controls.
 >
 > C4 (2026-11-28): **cost-center enforcement — FinOps guardrail tier**. `allow_unattributed` is added to the 4 FinOps budget modules; `false` (default) keeps the cost-control resource (`aws_budgets_budget` + `aws_ce_cost_allocation_tag` on AWS, with verbatim hyphenated CE tag_keys `cost-center`/`data-classification` matching the resource tags; `google_billing_budget`; `azurerm_consumption_budget_subscription`; `oci_budget_budget` + alert rules) with `count = 0/1`; `true` keeps the required-tags contract but renders the budget as null so unattributed spend shows up as empty evidence (`budget_id` = null). Unattributed exceptions are explicit per-leaf, never silent. GCP/Azure provider truth unchanged: `google_billing_budget` enforces labels at the module boundary only (no resource labels/tags argument on the budget itself); Azure consumption budgets expose no tags/labels argument — evidence outputs carry the ownership model.
 
+### Status, verified against the code
+
+The "implemented" list above says **a control exists**. This table checks the *specific resources
+each backlog row promised* against `infra/modules/**` (grep of the module source, not the README).
+Anything under "Gap" is promised by the research row but **not built**.
+
+| Row | Built and tested | Gap (promised, not present) |
+| --- | --- | --- |
+| A1 permissions boundary | read + elevated ceilings, `iam:SimulatePrincipalPolicy` required, `*`/`iam:*` rejected | — |
+| A2 elevated write role | off by default; broad managed policies rejected (regex bug fixed) | — |
+| A3 GCP WIF | pool + GitHub provider scoped to the org, read SA, opt-in write SA, broad roles rejected | — |
+| A4 Azure RBAC | read identity (Reader + Monitoring Reader), opt-in write, `Owner` rejected | Microsoft Graph `Directory.Read.All` is **not** granted |
+| A5 Kubernetes RBAC | read-only ClusterRole (no secrets, no exec), binding, default-deny NetworkPolicy | the **optional writer role bound to `edit`** does not exist (only a comment mentions it) |
+| A6 repo guards | branch protection, required reviews, CODEOWNERS, secret scanning, push protection, Dependabot alerts | **environment approvals** (`github_repository_environment`) not built |
+| B1 drift gate | hourly `plan -detailed-exitcode -refresh-only`, both CIs | — |
+| B2 org trail | multi-region org trail, log validation, KMS, versioned bucket | — |
+| C1 budgets | budget + anomaly monitor/subscription on AWS, GCP, Azure, OCI | `aws_budgets_budget_action` not built |
+| C2 scheduler | ASG scale-down/up schedules | RDS and instance stop/start not built |
+| C3 / C4 | `required_tags` allow-list, fail-closed tags, `allow_unattributed` guard, with tests | — |
+| D1 detection | GuardDuty + Security Hub (+ optional CIS standard) | AWS Config recorder not built |
+| E1–E3 | MFA SCP + password policy; RDS hardening; CIS initiative assignment | — |
+| E4 stale access | Access Analyzer + IAM user inventory | **no last-used / unused-access review**: `aws_iam_access_advisor` is not a Terraform resource, so this is an inventory only |
+| G1 immutable storage | WORM bucket, COMPLIANCE lock, versioning, SSE, public block | lifecycle, cross-region replication and `azure/backup-baseline` not built |
+| G2 backup | locked vault + daily plan | — |
+| F1 alarms | AWS, GCP, Azure, OCI CPU alarms | — |
+| I1–I3 | self-guards (matching and mismatching tested), two-hat convention, command allowlist | — |
+
+Not started: D2, F2, F3, G3, H1 (see the tables below).
+
+```mermaid
+flowchart LR
+    subgraph Done["Built, tested (terraform test)"]
+        A1["A1 A2 A3 A4*"] ~~~ B["B1 B2"] ~~~ C["C1* C2* C3 C4"] ~~~ E["D1* E1 E2 E3 E4* F1 G1* G2 I1 I2 I3"]
+    end
+    subgraph Partial["Built, with a gap noted above (*)"]
+        P["A4 A5 A6 C1 C2 D1 E4 G1"]
+    end
+    subgraph Todo["Not started"]
+        T["D2 F2 F3 G3 H1"]
+    end
+    Done --> Partial --> Todo
+```
+
+
 ### A. Identity & least-privilege (source: integration docs)
 
 These are the most concrete, because the docs publish the exact parameters.
@@ -134,14 +178,28 @@ These are the most concrete, because the docs publish the exact parameters.
 
 ---
 
-## 4. Suggested sequencing (quick wins first)
+## 4. What to do next (from the verified gaps above)
 
-1. **B1 + B2** (drift gate + CloudTrail org trail) — ✅ done. The hourly `-refresh-only` scans run in both pipelines; the org trail ships as `aws/cloudtrail-org`.
-2. **A1 + A2** (permissions boundary + elevated-role toggle) — low lift, extends `aws/identity-oidc`.
-3. **A6 + C1 + C2** (GitHub guards + budget/anomaly + scheduler) — high value on well-supported providers (`github`, `aws`).
-4. **A3 + A4 + A5** (GCP WIF + Azure RBAC + K8s RBAC) — close the identity parity gap with the other clouds.
-5. **D1 + E1 + E2 + G1/G2** (SecurityHub/GuardDuty, MFA, RDS, backup) — the compliance tier.
-6. **F1/F2/F3** (alarms, on-call, monitors) — observability tier, provider availability aside.
+Most of the original sequencing is now built (B1/B2, A1–A3, C1–C4, D1, E1–E4, F1, G1/G2, I1–I3).
+The remaining work, cheapest and most valuable first:
+
+1. **Close the promised-but-missing pieces inside existing modules.** Each is a small, testable
+   change with an obvious `terraform test` assertion:
+   - A6: `github_repository_environment` with required reviewers (the stage-2 approval gate).
+   - A5: the optional scoped writer role for `kubernetes/rbac-guardrails`.
+   - A4: Graph `Directory.Read.All` for the read identity (needs the `azuread` app-role resources).
+   - G1: lifecycle and cross-region replication on `aws/s3-object-lock`.
+   - C1/C2/D1: `aws_budgets_budget_action`, RDS/instance stop-start, the AWS Config recorder.
+2. **E4 needs a design decision, not code.** "Last used / unused access" is not a Terraform
+   resource, so `iam-access-review` can only inventory users and run Access Analyzer. Either
+   rename the claim to "inventory + analyzer" or add a data-source/external-check approach.
+3. **D2, F2, F3, G3, H1** are new provider families (Wiz/Snyk, PagerDuty, Datadog, Backblaze/Neon,
+   Modal/OpenAI). Each adds a provider to pin, lock, test and document; do them one at a time.
+4. **Sovereign and ref-pinning follow-ups** in the root README (`§8`): point leaves at tagged git
+   refs, add government leaves for the modules that only have commercial ones.
+
+Every item above must land with its own `tests/*.tftest.hcl` runs (a rejecting case and a
+passing case) so this table can be re-verified rather than re-asserted.
 
 ---
 

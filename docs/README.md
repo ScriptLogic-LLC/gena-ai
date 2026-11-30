@@ -33,7 +33,7 @@ flowchart LR
     INTENT["Intent<br/>(.tfvars / Terragrunt inputs)"] --> ROOT["infra/root.hcl<br/>locals.clouds · mandatory_tags<br/>TG_CI_PROVIDER · hooks"]
     ROOT --> MODULES["infra/modules/&lt;cloud&gt;/&lt;name&gt;<br/>34 validated modules<br/>(policy = HCL)"]
     ROOT --> LEAVES["infra/envs/&lt;env&gt;/&lt;cloud&gt;/&lt;control&gt;/<br/>infra/accounts/**<br/>(41 leafs — scope)"]
-    ROOT --> POLICY["infra/policy-library/<cloud>/<br/>deny/allow JSON (data)"]
+    ROOT --> POLICY["infra/policy-library/&lt;cloud&gt;/<br/>deny/allow JSON (data)"]
     MODULES --> LEAVES
     LEAVES -->|"terragrunt plan<br/>-out=tfplan.binary"| GATE{"Deterministic gate<br/>SHA-256 checksum"}
     GATE -->|"approved plan only"| CLOUDS["11 cloud surfaces + GitHub SCM<br/>AWS · GovCloud · GCP · Azure · Azure Gov<br/>OCI · OCI Gov · Alibaba · Tencent<br/>Cloudflare · Bunny · Kubernetes"]
@@ -54,7 +54,7 @@ flowchart LR
 | `default deny` root | remove root `FullAWSAccess` SCP · deny-* baseline first · fail-closed SG default |
 | `input` / `data.json` | `.tfvars` · Terragrunt `inputs` · Terraform `data` sources (the GitHub leaf also reads `TG_GITHUB_REPOS`) |
 | policy-vs-data separation | modules hold policy · `tfvars`/`inputs`/`policy-library/` hold data |
-| `opa test` / `conftest test` | `terraform validate` + `tests/` contract suite (standing gate) → `terraform test` fixtures (planned per-resource layer) · `tflint` / Checkov (planned CI judges) |
+| `opa test` / `conftest test` | `terraform validate` + the `tests/` contract suite · per-module `terraform test` fixtures (§10) · `conftest verify` on the Rego policies · `tflint` / Checkov / Conftest as CI judges (`judges.md`) |
 | `opa eval` (REPL) | `terraform console` / `plan -target` / `state pull` |
 | schema validation | variable `type` + `validation {}` · `precondition` / `postcondition` |
 | bundle / OCI registry | versioned modules + committed `.terraform.lock.hcl` (validated modules only) |
@@ -70,7 +70,7 @@ A **control** is any cloud-native authorization/governance object codified in HC
 2. **Read-default, writes just-in-time** — standing read identity; a separate write identity is minted per approved plan and expires at run end.
 3. **The deterministic gate** — `terraform plan -out=tfplan.binary` → SHA-256 → `terraform apply tfplan.binary` (nothing added at run time).
 4. **Permission kernel (allowlist)** — a hook refuses anything outside the allowlist before it reaches a provider.
-5. **Test before review (four judges)** — impact (`plan`) · security (Checkov — GATING; `tflint`, same gating posture) · cost (`infracost` — documented-skip until a credentialed read-only estimate env exists) · compliance (SOC 2 / CIS).
+5. **Test before review (four judges)** — impact (`plan`) · security (Checkov, `tflint` and Conftest — all GATING) · cost (`infracost` — documented-skip until a credentialed read-only estimate env exists) · compliance (SOC 2 / CIS). Beneath the judges, every module's own rules are proven by `terraform test` (§10).
 6. **Audit every step** — who asked, who approved, what ran, linked to the plan.
 7. **Harness, not just code** — memory · ontology · skills · prompts · tools.
 8. **BYOC data plane** — state, plan artifacts, lock tables, and KMS all live inside the governed boundary.
@@ -112,14 +112,13 @@ A **control** is any cloud-native authorization/governance object codified in HC
 | --- | --- | --- |
 | SCP deny baseline | `modules/aws/scp-deny-baseline` | ✅ validated |
 | S3 public-access block + Config rule | `modules/aws/s3-public-access` | ✅ validated |
-| OIDC read/elevated-write identity split | `modules/aws/identity-oidc` | ✅ validated |
+| OIDC read/elevated-write identity split (thumbprint optional — AWS retrieves it since 2024-07) | `modules/aws/identity-oidc` | ✅ validated |
 | IAM permissions-boundary ceiling | `modules/aws/permissions-boundary` | ✅ validated |
 | Org-trail audit logging | `modules/aws/cloudtrail-org` | ✅ validated |
 | Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
 | Monthly budget + anomaly detection | `modules/aws/finops-budget` | ✅ validated (C3, C4) |
 | ASG off-hours scheduler | `modules/aws/resource-scheduler` | ✅ validated (C3) |
 | MFA enforcement (deny-without-MFA SCP + password policy) | `modules/aws/mfa-baseline` | ✅ validated |
-| Threat-detection coverage (GuardDuty + Security Hub) | `modules/aws/securityhub-baseline` | ✅ validated |
 | Immutable/WORM S3 storage (object lock) | `modules/aws/s3-object-lock` | ✅ validated |
 | Backup with vault lock (WORM vault + plan) | `modules/aws/backup-baseline` | ✅ validated |
 | RDS encryption + hardening | `modules/aws/rds-guardrails` | ✅ validated |
@@ -203,7 +202,7 @@ export TG_AWS_REGION=eu-west-1          # per-run override, e.g.
 | Cloudflare / Bunny | (global) | `account_id`/`zone_id` / `storage_region` | — |
 | GitHub (SCM surface) | — | `org`, `repo` from `TG_GITHUB_ORG` / `TG_GITHUB_REPO`; repos list from `TG_GITHUB_REPOS` | `GITHUB_TOKEN` env (never committed) |
 
-Secrets never appear in these files — each provider consumes its own native env vars (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_*`, `OCI_*`, `ALICLOUD_*`, `TENCENTCLOUD_*`, `CLOUDFLARE_API_TOKEN`, `BUNNY_API_KEY`).
+Secrets never appear in these files — each provider consumes its own native env vars (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_*`, `OCI_*`, `ALICLOUD_*`, `TENCENTCLOUD_*`, `CLOUDFLARE_API_TOKEN`, `BUNNYNET_API_KEY`).
 
 A leaf consumes it as:
 
@@ -265,7 +264,8 @@ CONTROL_ALLOW_APPLY=1 terragrunt apply tfplan.binary
 | `Infracost` cost judge | ⏸️ documented-skip (needs credentialed read-only estimate env) |
 | `terragrunt hclfmt --check` (all configs) | ✅ clean |
 | `terragrunt validate-inputs` (all leaves, 41/41) | ✅ all pass |
-| `tests/` (contract suite, §10) | ✅ 34/34 modules pass |
+| `tests/` (contract suite + per-module `terraform test`, §10) | ✅ 34/34 modules pass; the exact run count is printed by `bash tests/run_all.sh` |
+| `conftest verify` (Rego policy unit tests) | ✅ 14/14 |
 | Permission-kernel & audit hook behavior | ✅ tested (destroy / planless-apply blocked; saved-plan apply allowed) |
 
 Two provider-schema details were learned the hard way and are now pinned in the build:
@@ -300,7 +300,7 @@ registry has no `BunnyWay/terraform-provider-bunny`; the canonical source is `Bu
 | Item | Where | What landed |
 |---|---|---|
 | `required_tags` formalized | `infra/modules/aws/finops-budget`, `aws/resource-scheduler`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget` | `list(string)` allow-listed to the four root mandatory tags (`owner`, `cost-center`, `data-classification`, `compliance`) |
-| Fail-closed tags | same modules | `missing-cost-tags`/`missing-cost-labels` adversarial fixtures — planning fails unless every `required_tags` key is present in `mandatory_tags`/`mandatory_labels`/`freeform_tags` |
+| Fail-closed tags | same modules | `missing_cost_tags_rejected` / `partial_cost_tags_rejected` runs in each module's `tests/*.tftest.hcl` (`expect_failures`) — planning fails unless every `required_tags` key is present in `mandatory_tags`/`mandatory_labels`/`freeform_tags` |
 | Provider tag truth | same modules | AWS budget (`aws_budgets_budget` `tags`), OCI (`oci_budget_budget` `freeform_tags`) are native; GCP `google_billing_budget` + Azure consumption budgets expose no resource tags/labels, so a validated evidence output (`cost_allocation_labels` / `cost_allocation_tags`) carries the ownership model — same honesty as root two-hat and `aws_budgets_budget_action` tradeoffs |
 | Leaves wired to root | `infra/envs/dev/aws/finops-budget`, `aws/resource-scheduler`, `gcp/billing-budget`, `azure/cost-budget`, `oci/budget` | `mandatory_tags = local.common.mandatory_tags` / `mandatory_labels = local.common.mandatory_tags` (GCP) / `freeform_tags = local.common.mandatory_tags` (OCI); Azure leaf also sets `alert_email_addresses` via `TG_AZURE_BUDGET_ALERT_EMAILS` |
 
@@ -339,96 +339,156 @@ Same 4 budget modules as C3 (`aws/finops-budget`, `gcp/billing-budget`, `azure/c
 
 *Intent-in / deterministic-plan-out architecture, implemented with Cline MDC rules, Terraform, Terragrunt, and GitHub Actions — with GitLab CI mirrors selected via `TG_CI_PROVIDER`.*
 
-## 10. Test suite (`tests/` — bash module checks)
+## 10. Test suite (`tests/` + per-module `tests/*.tftest.hcl`)
 
-A bash suite validates every module. It is the `opa test` stand-in until `terraform test`
-fixtures land (see §8). Each module has a `tests/module/<cloud>-<name>.sh` wrapper; the
-wrappers delegate to `tests/lib/run_module.sh`, which runs the per-module contract —
-including adversarial `fixture_fail_expected` cases that must fail planning (e.g.
-`missing-cost-tags` for FinOps budgets).
+Testing is two layers, run together by one entrypoint (`bash tests/run_all.sh`):
 
-### Test Structure
-- **34 modules tested** — every module is now version-pinned ("validated"); the former
-  reference-only trio (`alicloud/ram-baseline`, `tencentcloud/cam-baseline`,
-  `bunny/pullzone-controls`) was promoted this pass.
-- **~12 PASS/FAIL gates per module** (canonical files · `terraform fmt` · `init`+`validate` or
-  reference-only assertion · provider pin · committed `.terraform.lock.hcl` · typed & validated
-  variables · precondition/`lifecycle` guards · spec/compliance linkage).
-- Each check is an independent gate: the suite prints `PASS`/`FAIL` per check, so a failure
-  localizes to the exact module and phase instead of a blanket red build.
+| Layer | What it proves | Where |
+| --- | --- | --- |
+| **Structural contract** (bash) | Every module is formatted, validates, pins its provider, commits a lockfile, types and describes every variable, and carries guards | `tests/module/<cloud>-<name>.sh` → `tests/lib/run_module.sh` |
+| **Behavioural** (`terraform test`) | The module's own rules actually fire: hostile inputs are rejected (`expect_failures`), safe defaults hold, opt-in hats stay off, self-guards trip | `infra/modules/<cloud>/<name>/tests/*.tftest.hcl` |
 
-### Test Scripts
-`tests/module/<cloud>-<name>.sh` delegates to `tests/lib/run_module.sh <cloud> <name>`, which:
-1. Requires the canonical files (`main.tf`, `variables.tf`, `versions.tf`, `README.md`).
-2. Runs `terraform fmt -check -diff`.
-3. Runs `terraform init -input=false -backend=false` + `terraform validate -no-color`
-   (reference-only modules assert their `versions.tf` marker instead and skip `init`).
-4. Requires a pinned provider `source` + `version` (reference-only asserts the unpinned marker).
-5. Requires a committed `.terraform.lock.hcl` wherever a version is pinned.
-6. Requires every variable to have a `type` (+ `description`); env vars carry `validation {}`.
-7. Requires `precondition`/`lifecycle` guards.
-8. Requires the README to cite the spec + compliance mapping.
-9. Runs adversarial fixtures (`fixture_fail_expected`) that are expected to fail `plan`.
+The behavioural layer uses `mock_provider` and `command = plan`, so it needs **no cloud
+credentials and no network access to any cloud**. Every module ships one; the suite
+prints the live inventory on its last lines (see "Running the suite").
 
-### Running the Suite
+> **Why `terraform test` and not inline fixtures.** An earlier scheme generated tiny
+> `module "u" { a = 1 b = 2 }` roots and counted *any* `init`/`validate` failure as
+> "rejected". Terraform rejects that single-line form as a **syntax error**, so all 40
+> fixtures "passed" without ever reaching the module, and `validate` cannot evaluate
+> `precondition` rules anyway (those run at plan). They were removed; the same hostile
+> inputs now live in `.tftest.hcl` files where they exercise the real rule.
+
+### Structural gates (per module)
+
+`tests/lib/run_module.sh <cloud> <name>` runs, in order:
+1. Canonical files exist (`main.tf`, `variables.tf`, `versions.tf`, `README.md`).
+2. `terraform fmt -check -diff`.
+3. `terraform init -input=false -backend=false` + `terraform validate -no-color`
+   (reference-only modules assert their `versions.tf` marker and skip `init`).
+4. Provider `source` + `version` pinned (reference-only asserts the unpinned marker).
+5. Committed `.terraform.lock.hcl` wherever a version is pinned.
+6. Every variable has a `type` and `description`; `env` carries a `validation {}`.
+7. Guards present: `validation`, `precondition`, `postcondition` or `lifecycle`.
+8. README cites the spec or a compliance framework.
+9. Two-hat identity convention (identity modules only): an off-by-default elevated flag
+   plus read **and** write outputs.
+10. Runs the module's `terraform test` fixtures; a module that declares rules but ships no
+    `tests/*.tftest.hcl` is reported as `INFO ... untested rules`.
+
+### Behavioural tests (`terraform test`)
+
+Run one module, or all of them without the structural gates:
+
 ```bash
-# From repository root
-cd tests && bash run_all.sh
+# one module
+cd infra/modules/aws/identity-oidc && terraform init -backend=false && terraform test
+
+# every module that ships tests, with a shared provider cache
+bash tests/run_tftests.sh
+bash tests/run_tftests.sh aws/rds-guardrails gcp/alert-policies   # a subset
 ```
 
-### Example output (trimmed)
+What a fixture looks like. This one proves the elevated write role rejects broad managed
+policies, and it caught a real bug: the guard's regex never matched `…:policy/AdministratorAccess`.
+
+```hcl
+mock_provider "aws" {
+  mock_data "aws_partition" { defaults = { partition = "aws" } }
+}
+
+variables {
+  org         = "acme"
+  env         = "dev"
+  github_org  = "acme"
+  github_repo = "infra"
+}
+
+run "admin_policy_on_write_hat_rejected" {
+  command = plan
+  variables {
+    enable_elevated_role = true
+    write_policy_arns    = ["arn:aws:iam::aws:policy/AdministratorAccess"]
+  }
+  expect_failures = [var.write_policy_arns]
+}
+```
+
+Conventions every fixture follows: one `run` per behaviour; a happy-path run that asserts
+defaults; one run per validation or precondition (`expect_failures` names the exact
+variable or resource); matching *and* mismatching self-guard runs; and a pinned mock value
+wherever a provider validates a computed string (partitions, resource IDs).
+
+### Running the suite
+
+```bash
+# Everything (structural gates + terraform test), from the repo root
+bash tests/run_all.sh
+```
+
+The last lines are generated from the filesystem, never typed by hand:
 
 ```text
-=== Controls-as-Code Test Suite ===
-Testing 34 modules
-
---- Testing module: identity-oidc ---
-   PASS: init
-   PASS: validate
-   PASS: fmt
-   PASS: outputs.tf with 3 output definitions
-   PASS: variables.tf exists
-   PASS: 3 resource blocks
-   ---
-…(remaining modules)…
-   PASS: adversarial fixture rejected: missing-cost-tags
-
-=== Results ===
-Passed: N
-Failed: 0
+inventory: <modules> modules · <leafs> leafs · <files> terraform-test files (<runs> runs)
+=== contract suite: <passed> passed, <failed> failed ===
 ```
-(Counts vary as modules evolve — the suite reports what it ran, not what this page guessed.)
+
+`bash tests/docs_counts.sh` prints those numbers on their own, and
+`bash tests/docs_counts.sh --check` fails if any `docs/*.md` still states a different module
+or leaf count (it ignores numbers below 10, which are subsets such as "the 4 FinOps
+modules"). The suite sets `TF_PLUGIN_CACHE_DIR=$HOME/.terraform.d/plugin-cache` so every
+module shares one provider download instead of each fetching ~650 MB.
+
+### Other test layers
+
+| Layer | Command | Gate? |
+| --- | --- | --- |
+| Go CLI (`gena`) | `go test ./...` | gating (CI) |
+| Permission kernel (`PreToolUse.sh`) | `bash tests/hooks/pre_tool_use_test.sh` | gating (CI) |
+| Audit trail (`PostToolUse.sh`) | `bash tests/hooks/post_tool_use_test.sh` | gating (CI) |
+| Rego policy unit tests | `conftest verify --policy infra/.conftest/policies` | gating (CI) |
+| Terratest (real AWS dev account) | `cd test/terratest && go test -v ./...` | advisory, needs credentials |
 
 ### Feedback loop
 
 ```mermaid
 flowchart LR
-    RUN["bash tests/run_all.sh<br/>(auto-sweeps tests/module/*.sh)"] --> GATE{"~12 gates per module<br/>fmt · validate · pin · lockfile<br/>vars · preconditions · fixtures"}
-    GATE -->|"PASS"| KEEP["Regression guard<br/>for future changes"]
-    GATE -->|"FAIL — prints PASS/FAIL per check"| FIX["Fix module<br/>e.g. missing validation {}<br/>or resource schema"]
+    RUN["bash tests/run_all.sh"] --> S{"Structural gates<br/>fmt · validate · pin · lockfile<br/>vars · guards"}
+    S -->|PASS| B{"terraform test<br/>mock_provider · plan-only<br/>expect_failures"}
+    S -->|FAIL| FIX
+    B -->|PASS| OK["Regression guard<br/>for future changes"]
+    B -->|FAIL| FIX["Fix the module<br/>(the rule, not the test)"]
     FIX --> RUN
 ```
 
 When a check fails:
-1. The CI pipeline records which module/check failed
-2. Developers fix the module (e.g., add missing `validation {}` block, correct resource schema)
-3. Re-run `bash tests/run_all.sh` to confirm the fix
-4. The test suite serves as a regression guard for all future changes
+1. Read the failing `run "<name>"` (or the `FAIL:` line); it names the exact rule.
+2. Decide whether the **module** or the **test** is wrong. Several real defects were found
+   this way (a guard regex that never matched, a default that crashed `plan`, a name over a
+   provider's length limit). Do not loosen an assertion just to make it pass.
+3. Re-run just that module (`bash tests/run_tftests.sh <cloud>/<name>`), then the whole suite.
+4. CI runs the same entrypoint, so a module that breaks locally cannot merge.
 
 ### Adding a module to the suite
 1. Create `tests/module/<cloud>-<name>.sh` (a `#!/usr/bin/env bash` wrapper that
    `exec`es `"$(dirname "${BASH_SOURCE[0]}")/../lib/run_module.sh" "<cloud>" "<name>"`).
-2. `tests/run_all.sh` auto-sweeps `tests/module/*.sh` — no manual registration.
+2. Add `infra/modules/<cloud>/<name>/tests/<name>.tftest.hcl` following the conventions above.
+3. `tests/run_all.sh` auto-sweeps `tests/module/*.sh`, so there is no manual registration.
 
-To add an extra check, extend `tests/lib/run_module.sh`.
+To add a structural check for every module, extend `tests/lib/run_module.sh`.
 
 ### What is covered (and what is not)
 
-Current validated-module inventory: 34 modules, all version-pinned and validated.
-Advisory judges run at plan stage on both CIs (Checkov executes if present —
-soft-fail only; Infracost documents its skip until a credentialed read-only
-estimate environment exists — see `infracost.yml`). Nothing gates on judges yet;
-promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
+Every module is version-pinned, validated, and has behavioural tests (inventory:
+`bash tests/docs_counts.sh`). Judges run at plan stage on both CIs: **tflint, Checkov
+and Conftest gate**; Trivy, Semgrep, TruffleHog and Terratest are advisory and off by
+default; Infracost documents its skip until a credentialed read-only estimate
+environment exists (see `infracost.yml`, `judges.md`).
+
+What `terraform test` **cannot** tell you: it runs against `mock_provider`, so it proves
+the module's own rules and the provider's *schema-level* validation (it caught a name
+over Azure's 24-character limit), not how a real cloud API behaves. Terratest covers a
+few AWS controls against a real dev account and is advisory.
 | Module | Init | Validate | fmt | Outputs | Vars | Resources |
 |--------|------|----------|-----|---------|------|-----------|
 | identity-oidc | ✅ | ✅ | ✅ | read/write ARNs, OIDC ARN | org/env/github/repo, opt-in elevated, boundary, session | roles + attachments |
@@ -457,10 +517,14 @@ promotion criteria live in `.checkov.yml` / `infracost.yml` header comments.
 | s3-object-lock | ✅ | ✅ | ✅ | bucket ID/ARN | org/env, bucket, retention | WORM bucket + versioning + public block |
 | backup-baseline | ✅ | ✅ | ✅ | vault ID/ARN, plan ID | org/env, lock/retention/schedule | locked vault + daily backup plan |
 | rds-guardrails | ✅ | ✅ | ✅ | RDS id/ARN/endpoint | org/env, engine/version/class, KMS, retention | encrypted RDS + no public access |
-| cis-initiative | ✅ | ✅ | ✅ | definition/assignment IDs | org/env, subscription, built-in CIS | CIS policy set + subscription assignment |
+| cis-initiative | ✅ | ✅ | ✅ | initiative/assignment IDs | org/env, subscription, built-in CIS id | looks up the built-in CIS initiative (data source) + subscription assignment |
 | iam-access-review | ✅ | ✅ | ✅ | analyzer ID/ARN, reviewed users | org/env, analyzer, users | Access Analyzer + IAM user inventory |
 | alarms-baseline | ✅ | ✅ | ✅ | alarm ID/ARN | org/env, destination, metric, threshold | CloudWatch CPU alarm |
 | alert-policies | ✅ | ✅ | ✅ | policy/channel IDs | org/env, project, email, metric | email channel + CPU alert policy |
 | monitor-alerts | ✅ | ✅ | ✅ | action group/alert IDs | org/env, RG, target, email | action group + CPU metric alert |
 | monitor-alerts (OCI) | ✅ | ✅ | ✅ | alarm ID | org/env, tenancy, metric compartment, destination | OCI CPU alarm |
-| target-guard (I1) | ✅ | ✅ | ✅ | guard input | expected account/project/subscription | self-guarding `terraform_data` preconditions (AWS/GCP/Azure) |
+
+Self-guarding (backlog I1) is a **pattern inside** the AWS/GCP/Azure modules, not a module of its
+own: each accepts an optional `expected_account_id` / `expected_project_id` /
+`expected_subscription_id` and refuses to plan against any other target through a
+`terraform_data.guard` precondition. Every such module has a matching and a mismatching test run.
