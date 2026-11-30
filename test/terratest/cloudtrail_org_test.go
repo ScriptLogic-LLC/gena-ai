@@ -28,12 +28,15 @@ func TestCloudTrailOrg(t *testing.T) {
 	terraformOptions := &terraform.Options{
 		TerraformDir: "../../infra/modules/aws/cloudtrail-org",
 		Vars: map[string]interface{}{
-			"org":                 "acme",
-			"env":                 "dev",
-			"trail_name":          "org-audit-" + uniqueID,
-			"kms_deletion_window": 30,
-			"log_retention_days":  365,
-			"enable_key_rotation": true,
+			"org":        "acme",
+			"env":        "dev",
+			"trail_name": "org-audit-" + uniqueID,
+			// Must match the module's declared variable name exactly; the previous
+			// "kms_deletion_window" is undeclared and made terraform apply fail
+			// with "Value for undeclared variable" before anything reached AWS.
+			"kms_deletion_window_in_days": 30,
+			"log_retention_days":          365,
+			"enable_key_rotation":         true,
 			"mandatory_tags": map[string]string{
 				"owner":               "platform-engineering",
 				"cost-center":         "0123",
