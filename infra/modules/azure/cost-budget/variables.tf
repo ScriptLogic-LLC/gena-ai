@@ -20,7 +20,7 @@ variable "env" {
 
 variable "subscription_id" {
   type        = string
-  description = "Azure subscription ID the budget applies to."
+  description = "Azure subscription ID the budget applies to. Accepts a bare UUID or the full /subscriptions/<uuid> resource ID; the module normalizes it for azurerm_consumption_budget_subscription."
 }
 
 variable "monthly_limit" {

@@ -1,10 +1,17 @@
 # FinOps guardrails (build.mdc §3.6 / cloud-cost compliance): a hard monthly subscription
 # budget with forecast + actual thresholds for Azure.
 
+locals {
+  # Accept both conventions seen across the repo: bare UUID (root.hcl env var,
+  # cost-budget tests) and full /subscriptions/<uuid> (cis-initiative fixtures).
+  # azurerm_consumption_budget_subscription requires the full resource ID.
+  subscription_id = startswith(var.subscription_id, "/") ? var.subscription_id : "/subscriptions/${var.subscription_id}"
+}
+
 resource "azurerm_consumption_budget_subscription" "monthly" {
   count           = var.allow_unattributed ? 0 : 1
   name            = "${var.org}-${var.env}-monthly-cost"
-  subscription_id = var.subscription_id
+  subscription_id = local.subscription_id
   amount          = var.monthly_limit
   time_grain      = "Monthly"
 
