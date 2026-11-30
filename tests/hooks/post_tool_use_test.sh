@@ -8,6 +8,12 @@ set -euo pipefail
 
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.cline/hooks/PostToolUse.sh"
 FAILURES=0
+
+# Hermetic: the hook reads these from the environment, and CI runners set some of them
+# (GitHub always sets GITHUB_SHA, which outranks CI_COMMIT_SHA and CONTROL_GIT_SHA). Without
+# this, checks 4 and 6 passed locally but failed on GitHub. Each check sets what it needs.
+unset GITHUB_SHA CI_COMMIT_SHA CONTROL_GIT_SHA CONTROL_ACTOR CONTROL_PLAN_ID CONTROL_AUDIT_LOG
+
 TMPDIR_TEST="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_TEST"' EXIT
 
