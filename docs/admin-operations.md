@@ -39,13 +39,35 @@ Where to set them:
 | GitLab | Settings → CI/CD → **Variables** | name + value |
 | Reference | `infra/env.example` (commented) | documentation only; not exported to the shell |
 
-> **Known gap — "Run workflow" inputs do nothing.** `controls-plan-apply.yml` declares
-> `workflow_dispatch` inputs for five judges, but every step's `if:` reads `vars.TG_JUDGE_*`
-> and none read `inputs.*`, so values typed into the *Run workflow* form are ignored. Conftest
-> and Terratest have no input at all. To change a judge for one run today, change the repo
-> variable. Wiring the inputs needs an expression such as
-> `inputs.TG_JUDGE_X || vars.TG_JUDGE_X` on each step, which I have not changed because it can
-> only be verified by running the workflow on GitHub.
+### One-off override from the *Run workflow* form (GitHub)
+
+Actions → **controls-plan-apply** → *Run workflow* shows one field per judge (all seven). Each
+judge resolves **manual input > repo variable > built-in default**, once, at the top of the job:
+
+```yaml
+env:
+  JUDGE_SEMGREP: ${{ inputs.TG_JUDGE_SEMGREP || vars.TG_JUDGE_SEMGREP || 'false' }}
+```
+
+| Run form field | Repo variable | Result for a **gating** judge (default `true`) | Result for an **advisory** judge (default `false`) |
+| --- | --- | --- | --- |
+| *(blank)* | *(unset)* | runs | skipped |
+| *(blank)* | `false` | skipped | skipped |
+| *(blank)* | `true` | runs | runs |
+| `false` | `true` | skipped for this run | skipped for this run |
+| `true` | `false` | runs for this run | runs for this run |
+
+Leave a field **blank** to fall through to the repo variable; a typed value wins for that one run
+only and changes nothing in the repository. The fields have deliberately **no default**: a default
+would always win and silently mask the repo variable. Pull-request runs have no manual inputs, so
+they always use the repo variable (or the built-in default).
+
+Behaviour is pinned by `python3 tests/ci/judge_resolution_test.py` (all 7 judges against the real
+workflow) and `bash tests/ci/judge_resolution_negative.sh` (proves that checker rejects four
+realistic mistakes). Both model GitHub's documented rules for `||` and for a missing `inputs`
+property (empty string, which is falsy); they do **not** replace one real run on GitHub, which has
+not happened yet. GitLab has no equivalent form: set the CI/CD variable, or pass it when starting
+a pipeline manually.
 
 `TG_CI_PROVIDER` selects the whole CI side (`auto`/`github` → GitHub Actions, `gitlab` →
 GitLab CI, anything else disables both and fails closed). See the root [README](README.md) §3.

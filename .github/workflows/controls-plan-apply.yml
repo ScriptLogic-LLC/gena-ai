@@ -22,27 +22,38 @@ on:
   pull_request_review:
     types: [submitted]
   workflow_dispatch:
+    # One-off overrides for a manual run. Leave a field BLANK to use the repo variable of the
+    # same name (or the judge's built-in default). A value here wins for this run only.
+    # Deliberately no `default:` — a default would always win and silently mask the repo variable.
     inputs:
       TG_JUDGE_TFLINT:
-        description: 'Run tflint lint judge (true/false), default true'
+        description: 'tflint (GATING, built-in default true). true/false, blank = repo variable'
         required: false
-        default: 'true'
+        type: string
       TG_JUDGE_CHECKOV:
-        description: 'Run Checkov security judge (true/false), default true'
+        description: 'Checkov (GATING, built-in default true). true/false, blank = repo variable'
         required: false
-        default: 'true'
+        type: string
+      TG_JUDGE_CONFTEST:
+        description: 'Conftest (GATING, built-in default true). true/false, blank = repo variable'
+        required: false
+        type: string
       TG_JUDGE_TRIVY:
-        description: 'Run Trivy IaC+container judge (true/false), default false'
+        description: 'Trivy (advisory, built-in default false). true/false, blank = repo variable'
         required: false
-        default: 'false'
+        type: string
       TG_JUDGE_SEMGREP:
-        description: 'Run Semgrep SAST judge (true/false), default false'
+        description: 'Semgrep (advisory, built-in default false). true/false, blank = repo variable'
         required: false
-        default: 'false'
+        type: string
       TG_JUDGE_TRUFFLEHOG:
-        description: 'Run TruffleHog secret scan judge (true/false), default false'
+        description: 'TruffleHog (advisory, built-in default false). true/false, blank = repo variable'
         required: false
-        default: 'false'
+        type: string
+      TG_JUDGE_TERRATEST:
+        description: 'Terratest (advisory, needs AWS dev creds, built-in default false). true/false, blank = repo variable'
+        required: false
+        type: string
 
 # `shell: bash` makes every `run:` step `bash -eo pipefail`. Without it GitHub's
 # default is `bash -e` (no pipefail), so `cmd | tee file` returns tee's exit code
@@ -66,6 +77,19 @@ jobs:
     # TG_CI_PROVIDER=gitlab — those pipelines run under .gitlab/ci/* instead.
     # Unset / auto / github selects GitHub; anything else disables both sides.
     if: ${{ vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github' }}
+    # Resolve each judge switch ONCE: manual-run input > repo variable > built-in default.
+    # `inputs` is empty on pull_request events, so those fall straight through to the variable.
+    # An empty string is falsy in `||`, which is what makes a blank input mean "use the variable".
+    # Gating judges default to 'true' and run unless set to 'false'; advisory judges default to
+    # 'false' and run only when set to 'true' (see the step `if:` lines).
+    env:
+      JUDGE_TFLINT: ${{ inputs.TG_JUDGE_TFLINT || vars.TG_JUDGE_TFLINT || 'true' }}
+      JUDGE_CHECKOV: ${{ inputs.TG_JUDGE_CHECKOV || vars.TG_JUDGE_CHECKOV || 'true' }}
+      JUDGE_CONFTEST: ${{ inputs.TG_JUDGE_CONFTEST || vars.TG_JUDGE_CONFTEST || 'true' }}
+      JUDGE_TRIVY: ${{ inputs.TG_JUDGE_TRIVY || vars.TG_JUDGE_TRIVY || 'false' }}
+      JUDGE_SEMGREP: ${{ inputs.TG_JUDGE_SEMGREP || vars.TG_JUDGE_SEMGREP || 'false' }}
+      JUDGE_TRUFFLEHOG: ${{ inputs.TG_JUDGE_TRUFFLEHOG || vars.TG_JUDGE_TRUFFLEHOG || 'false' }}
+      JUDGE_TERRATEST: ${{ inputs.TG_JUDGE_TERRATEST || vars.TG_JUDGE_TERRATEST || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -100,6 +124,21 @@ jobs:
           bash tests/run_all.sh 2>&1 | tee reports/contract-suite.out
           echo "contract suite passed (see reports/contract-suite.out)" >> "$GITHUB_STEP_SUMMARY"
 
+      # ---- 1c. CI-config tests (GATING, no cloud creds) ----
+      # These guard the pipeline itself, which nothing else tests:
+      #  * judge_resolution_test.py — the manual-input > repo-variable > default logic for all 7
+      #    judges, read from THIS workflow file (fails if an input gains a default, a step stops
+      #    using the resolved env, or a gating judge's default flips).
+      #  * semgrep/run.sh — every custom Semgrep rule fires on a known-bad fixture, a clean control
+      #    stays silent, and infra/ is clean (a rule matching nothing looks identical to a working one).
+      - name: Pipeline config tests (judge resolution)
+        run: python3 tests/ci/judge_resolution_test.py
+
+      - name: Semgrep rule regression tests
+        run: |
+          pipx install semgrep==1.187.0
+          bash tests/semgrep/run.sh
+
       # ---- 2. Core validation (always runs) ----
       - name: Validate + fmt all controls
         working-directory: infra
@@ -111,7 +150,7 @@ jobs:
 
       # --- Lint judge: tflint (GATING — default ON) ---
       - name: "Lint judge: tflint (GATING)"
-        if: ${{ vars.TG_JUDGE_TFLINT != 'false' }}
+        if: ${{ env.JUDGE_TFLINT != 'false' }}
         working-directory: infra
         run: |
           curl -sSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash -s -- -b /usr/local/bin v0.66.0
@@ -131,7 +170,7 @@ jobs:
 
       # --- Security judge: Checkov (GATING — default ON) ---
       - name: "Security judge: Checkov (GATING)"
-        if: ${{ vars.TG_JUDGE_CHECKOV != 'false' }}
+        if: ${{ env.JUDGE_CHECKOV != 'false' }}
         id: checkov
         run: |
           echo "## Security judge: Checkov (GATING)" >> "$GITHUB_STEP_SUMMARY"
@@ -150,7 +189,7 @@ jobs:
 
       # --- IaC Security judge: Trivy (ADVISORY — default OFF) ---
       - name: "IaC Security judge: Trivy (ADVISORY)"
-        if: ${{ vars.TG_JUDGE_TRIVY == 'true' }}
+        if: ${{ env.JUDGE_TRIVY == 'true' }}
         id: trivy
         uses: aquasecurity/trivy-action@master
         with:
@@ -163,16 +202,25 @@ jobs:
 
       # --- SAST judge: Semgrep (ADVISORY — default OFF) ---
       - name: "SAST judge: Semgrep (ADVISORY)"
-        if: ${{ vars.TG_JUDGE_SEMGREP == 'true' }}
+        if: ${{ env.JUDGE_SEMGREP == 'true' }}
         id: semgrep
-        uses: returntocorp/semgrep-action@v5
-        with:
-          config: '>returntocorp/semgrep-hcl'
         continue-on-error: true
+        # One tested script for both CIs (tests/semgrep/scan.sh): runs THIS repo's custom rules
+        # (infra/.semgrep/rules/controls-as-code.yaml) plus the registry p/terraform set, using
+        # the pinned semgrep/semgrep image. Replaces returntocorp/semgrep-action@v5 with the
+        # config `>returntocorp/semgrep-hcl`, which is not a valid ruleset (semgrep exits 7)
+        # and never loaded the custom rules. Exit 1 == findings; advisory, so it never blocks.
+        run: |
+          echo "## SAST judge: Semgrep (ADVISORY)" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p reports
+          # Same version the rules were verified against; scan.sh then uses the local binary.
+          pipx install semgrep==1.187.0
+          bash tests/semgrep/scan.sh 2>&1 | tee reports/semgrep.out
+          echo "see reports/semgrep-results.sarif" >> "$GITHUB_STEP_SUMMARY"
 
       # --- Secret scan judge: TruffleHog (ADVISORY — default OFF) ---
       - name: "Secret scan judge: TruffleHog (ADVISORY)"
-        if: ${{ vars.TG_JUDGE_TRUFFLEHOG == 'true' }}
+        if: ${{ env.JUDGE_TRUFFLEHOG == 'true' }}
         id: trufflehog
         uses: trufflesecurity/trufflehog@main
         with:
@@ -187,7 +235,7 @@ jobs:
       # Set TG_JUDGE_CONFTEST=false to disable. (The old instrumenta/conftest v1.0.0
       # download URL returns 404 — conftest lives at open-policy-agent/conftest.)
       - name: "Policy judge: Conftest (GATING)"
-        if: ${{ vars.TG_JUDGE_CONFTEST != 'false' }}
+        if: ${{ env.JUDGE_CONFTEST != 'false' }}
         id: conftest
         run: |
           echo "## Policy judge: Conftest (GATING)" >> "$GITHUB_STEP_SUMMARY"
@@ -207,7 +255,7 @@ jobs:
 
       # --- Integration judge: Terratest (ADVISORY — default OFF, needs AWS dev creds) ---
       - name: "Integration judge: Terratest (ADVISORY)"
-        if: ${{ vars.TG_JUDGE_TERRATEST == 'true' }}
+        if: ${{ env.JUDGE_TERRATEST == 'true' }}
         id: terratest
         continue-on-error: true
         run: |
@@ -228,6 +276,10 @@ jobs:
             reports/checkov.out
             reports/results.sarif
             reports/contract-suite.out
+            reports/conftest.out
+            reports/semgrep.out
+            reports/semgrep-results.sarif
+            reports/terratest.out
             trivy-results.sarif
           retention-days: 7
           if-no-files-found: ignore
@@ -274,7 +326,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: production-infra            # required reviewers gate this env
     needs: plan
-    if: (${{ vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github' }}) && ((github.event_name == 'pull_request_review' && github.event.review.state == 'approved') || github.event_name == 'workflow_dispatch')
+    # ONE ${{ }} around the whole expression. The previous form wrapped only the first clause
+    # (`(${{ ... }}) && (...)`); with text outside the braces GitHub evaluates the line as a
+    # non-empty STRING, which is always truthy, so neither the provider selector nor the
+    # "approved review or manual dispatch" condition was ever enforced (actionlint: if-cond).
+    if: ${{ (vars.TG_CI_PROVIDER == '' || vars.TG_CI_PROVIDER == 'auto' || vars.TG_CI_PROVIDER == 'github') && ((github.event_name == 'pull_request_review' && github.event.review.state == 'approved') || github.event_name == 'workflow_dispatch') }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
