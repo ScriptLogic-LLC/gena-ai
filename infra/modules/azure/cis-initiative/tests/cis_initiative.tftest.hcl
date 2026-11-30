@@ -33,6 +33,27 @@ run "assigns_built_in_cis_initiative_with_enforcement" {
   }
 }
 
+# infra/root.hcl supplies a BARE UUID (TG_AZURE_SUBSCRIPTION_ID). The provider requires the
+# full /subscriptions/<uuid> ID, so the module must normalise it.
+run "bare_uuid_from_root_hcl_is_normalised" {
+  command = plan
+  variables {
+    subscription_id = "00000000-0000-0000-0000-000000000000"
+  }
+  assert {
+    condition     = azurerm_subscription_policy_assignment.cis.subscription_id == "/subscriptions/00000000-0000-0000-0000-000000000000"
+    error_message = "A bare UUID must be expanded to /subscriptions/<uuid>."
+  }
+}
+
+run "full_resource_id_is_not_double_prefixed" {
+  command = plan
+  assert {
+    condition     = azurerm_subscription_policy_assignment.cis.subscription_id == "/subscriptions/00000000-0000-0000-0000-000000000000"
+    error_message = "An already-full /subscriptions/<uuid> ID must be passed through unchanged."
+  }
+}
+
 run "audit_only_mode_supported" {
   command = plan
   variables {

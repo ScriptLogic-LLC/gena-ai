@@ -80,6 +80,28 @@ run "prod_env_is_tagged_soc2_in_metadata" {
   }
 }
 
+# infra/root.hcl supplies a BARE UUID (TG_AZURE_SUBSCRIPTION_ID). The provider requires the
+# full /subscriptions/<uuid> ID, so the module must normalise it; every other run here uses the
+# full form, which is why this regression went unseen.
+run "bare_uuid_from_root_hcl_is_normalised" {
+  command = plan
+  variables {
+    subscription_id = "00000000-0000-0000-0000-000000000000"
+  }
+  assert {
+    condition     = azurerm_subscription_policy_assignment.deny_public_blob[0].subscription_id == "/subscriptions/00000000-0000-0000-0000-000000000000"
+    error_message = "A bare UUID must be expanded to /subscriptions/<uuid>."
+  }
+}
+
+run "full_resource_id_is_not_double_prefixed" {
+  command = plan
+  assert {
+    condition     = azurerm_subscription_policy_assignment.deny_public_blob[0].subscription_id == "/subscriptions/00000000-0000-0000-0000-000000000000"
+    error_message = "An already-full /subscriptions/<uuid> ID must be passed through unchanged."
+  }
+}
+
 run "invalid_env_rejected" {
   command = plan
   variables {

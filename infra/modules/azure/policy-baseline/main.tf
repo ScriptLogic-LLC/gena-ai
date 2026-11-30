@@ -1,3 +1,9 @@
+locals {
+  # infra/root.hcl supplies a bare UUID (TG_AZURE_SUBSCRIPTION_ID) but the provider
+  # requires the full /subscriptions/<uuid> resource ID. Accept both.
+  subscription_id = startswith(var.subscription_id, "/") ? var.subscription_id : "/subscriptions/${var.subscription_id}"
+}
+
 # Deny policy definition — deny public blob access on storage accounts (build.mdc §3.6).
 resource "azurerm_policy_definition" "deny_public_blob" {
   name         = "${var.org}-${var.env}-deny-public-blob"
@@ -32,7 +38,7 @@ resource "azurerm_subscription_policy_assignment" "deny_public_blob" {
   count = var.management_group_id == "" ? 1 : 0
 
   name                 = "${var.org}-${var.env}-deny-public-blob"
-  subscription_id      = var.subscription_id
+  subscription_id      = local.subscription_id
   policy_definition_id = azurerm_policy_definition.deny_public_blob.id
   description          = "Deny public blob access (SOC 2 CC6.1)."
 }

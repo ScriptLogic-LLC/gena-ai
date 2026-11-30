@@ -3,7 +3,9 @@
 # Reader + Monitoring Reader (read-only); opt-in elevated write SP.
 
 locals {
-  subscription_scope = "/subscriptions/${var.subscription_id}"
+  # Accept a bare UUID (what infra/root.hcl supplies) or a full /subscriptions/<uuid> ID;
+  # blindly prefixing produced "/subscriptions//subscriptions/<uuid>" for the latter.
+  subscription_scope = startswith(var.subscription_id, "/") ? var.subscription_id : "/subscriptions/${var.subscription_id}"
 }
 
 resource "azuread_application" "read" {

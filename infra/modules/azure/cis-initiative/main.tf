@@ -6,6 +6,12 @@
 # policy_definition_reference pointed at a policySetDefinitions ID. That attribute
 # takes a policy DEFINITION ID, and Azure does not let users create BuiltIn sets,
 # so the provider rejected the module at plan time with its own defaults.
+locals {
+  # infra/root.hcl supplies a bare UUID (TG_AZURE_SUBSCRIPTION_ID) but the provider
+  # requires the full /subscriptions/<uuid> resource ID. Accept both.
+  subscription_id = startswith(var.subscription_id, "/") ? var.subscription_id : "/subscriptions/${var.subscription_id}"
+}
+
 data "azurerm_policy_set_definition" "cis" {
   name = element(split("/", var.built_in_id), length(split("/", var.built_in_id)) - 1)
 }
@@ -15,7 +21,7 @@ resource "azurerm_subscription_policy_assignment" "cis" {
   display_name         = "${var.org}-${var.env} CIS baseline"
   description          = "CIS baseline assignment with evidence export (backlog E3)"
   policy_definition_id = data.azurerm_policy_set_definition.cis.id
-  subscription_id      = var.subscription_id
+  subscription_id      = local.subscription_id
   enforce              = var.enforce
 }
 

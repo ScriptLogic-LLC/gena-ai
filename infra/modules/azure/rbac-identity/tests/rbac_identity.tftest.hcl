@@ -41,6 +41,17 @@ run "read_hat_is_reader_and_monitoring_reader_only" {
   }
 }
 
+run "full_resource_id_is_not_double_prefixed" {
+  command = plan
+  variables {
+    subscription_id = "/subscriptions/00000000-0000-0000-0000-000000000000"
+  }
+  assert {
+    condition     = azurerm_role_assignment.read_reader.scope == "/subscriptions/00000000-0000-0000-0000-000000000000"
+    error_message = "A full /subscriptions/<uuid> ID must not become /subscriptions//subscriptions/<uuid>."
+  }
+}
+
 run "federated_credential_is_keyless_and_repo_scoped" {
   command = plan
   assert {
