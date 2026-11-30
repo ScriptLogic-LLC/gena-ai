@@ -47,7 +47,11 @@ resource "azurerm_management_group" "this" {
 resource "azurerm_management_group_policy_assignment" "deny_public_blob" {
   count = var.management_group_id != "" ? 1 : 0
 
-  name                 = "${var.org}-${var.env}-deny-public-blob"
+  # Azure caps a management-group policy assignment name at 24 characters. The
+  # subscription assignment above allows 64 and keeps the longer name (renaming it
+  # would force replacement). "<org>-<env>-deny-public-blob" is 25 chars for the
+  # ordinary org "acme", so this path could never plan; shorten the suffix and clamp.
+  name                 = substr("${var.org}-${var.env}-deny-pub-blob", 0, 24)
   management_group_id  = azurerm_management_group.this[0].id
   policy_definition_id = azurerm_policy_definition.deny_public_blob.id
   description          = "Deny public blob access (inherited, SOC 2 CC6.1)."

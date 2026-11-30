@@ -13,8 +13,8 @@ variables {
   monthly_limit         = 100
   alert_email_addresses = ["team@example.com"]
   freeform_tags = {
-    owner               = "platform-engineering"
-    "cost-center"       = "0123"
+    owner                 = "platform-engineering"
+    "cost-center"         = "0123"
     "data-classification" = "internal"
     compliance            = "soc2"
   }

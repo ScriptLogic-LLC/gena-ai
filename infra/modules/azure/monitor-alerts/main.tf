@@ -44,7 +44,11 @@ resource "terraform_data" "guard" {
 
   lifecycle {
     precondition {
-      condition     = var.expected_subscription_id == null || contains(var.target_resource_id, var.expected_subscription_id)
+      # Ternary, not `||`: Terraform does not short-circuit `||`, so the default
+      # (expected_subscription_id = null) would evaluate strcontains(..., null)
+      # and fail the plan. strcontains, not contains: target_resource_id is a
+      # string, and contains() only accepts a list/set.
+      condition     = var.expected_subscription_id == null ? true : strcontains(var.target_resource_id, var.expected_subscription_id)
       error_message = "Refusing to run against a different Azure subscription (self-guarding, I1)."
     }
   }

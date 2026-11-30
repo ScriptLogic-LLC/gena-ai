@@ -1,6 +1,10 @@
 variable "org" {
   type        = string
   description = "Organization short name (naming prefix)."
+  validation {
+    condition     = length(var.org) > 0
+    error_message = "org must not be empty: it prefixes the Config rule name (drift traceability, build.mdc §8)."
+  }
 }
 
 variable "env" {

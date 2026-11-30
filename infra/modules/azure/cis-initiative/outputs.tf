@@ -1,8 +1,8 @@
 # CIS initiative outputs (evidence artifacts, build.mdc §8).
 
 output "id" {
-  description = "CIS initiative policy set definition ID."
-  value       = azurerm_policy_set_definition.cis.id
+  description = "CIS initiative (built-in policy set definition) ID that was assigned."
+  value       = data.azurerm_policy_set_definition.cis.id
 }
 
 output "assignment_id" {

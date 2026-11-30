@@ -5,15 +5,15 @@
 mock_provider "aws" {}
 
 variables {
-  org                       = "acme"
-  env                       = "dev"
-  monthly_limit             = 100
-  alert_email_addresses     = ["team@example.com"]
-  account_id                = "123456789012"
-  alert_sns_topic_arns      = []
+  org                   = "acme"
+  env                   = "dev"
+  monthly_limit         = 100
+  alert_email_addresses = ["team@example.com"]
+  account_id            = "123456789012"
+  alert_sns_topic_arns  = []
   mandatory_tags = {
-    owner               = "platform-engineering"
-    "cost-center"       = "0123"
+    owner                 = "platform-engineering"
+    "cost-center"         = "0123"
     "data-classification" = "internal"
     compliance            = "soc2"
   }

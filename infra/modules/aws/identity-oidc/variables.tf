@@ -22,20 +22,20 @@ variable "github_repo" {
   description = "GitHub repository (OIDC trust subject scoping)."
 }
 
-# Thumbprints: required because the tls_certificate data source hits an external
-# URL at plan time, so backendless validation would be nondeterministic and
-# would not know which URL or root to use. The two published thumbprints are
-# for GitHub's token.actions.githubusercontent.com (OIDC provider audience).
+# Thumbprints are OPTIONAL. Since July 2024 AWS IAM trusts the root CA that anchors
+# the IdP's TLS chain and retrieves the thumbprint itself; it is "not used if the IdP
+# relies on a trusted root CA" (AWS What's New, 2024-07-12). GitHub confirmed no
+# action is needed (GitHub changelog, 2023-07-13). Pinning certificates is exactly
+# what those changes removed, so the default is empty and the provider computes it.
+# The previous defaults were 41 and 39 characters; AWS requires exactly 40 hex, so a
+# real apply with the defaults would have been rejected.
 variable "github_oidc_thumbprints" {
   type        = list(string)
-  description = "SHA1 thumbprints for GitHub OIDC provider (https://docs.github.com/actions/security-for-github-actions/using-workflow-configuration-with-github-actions/configuring-openid-connect-in-amazon-web-services)."
-  default = [
-    "99954df939329375760a317d0f93d06e17a09f214",
-    "9c90c79546e4c59b8d05b7f0e3b8b9b9b9b9b9b"
-  ]
+  default     = []
+  description = "Optional SHA1 thumbprints (exactly 40 hex chars each) for the GitHub OIDC provider. Leave empty: AWS retrieves it and trusts the root CA. Set only to override for a self-signed or uncommon-root IdP."
   validation {
-    condition     = length(var.github_oidc_thumbprints) > 0
-    error_message = "github_oidc_thumbprints must include at least one thumbprint (oidc provider requires thumbprint)."
+    condition     = alltrue([for t in var.github_oidc_thumbprints : can(regex("^[0-9a-fA-F]{40}$", t))])
+    error_message = "Each github_oidc_thumbprints entry must be exactly 40 hex characters (a SHA-1 fingerprint)."
   }
 }
 
@@ -68,7 +68,7 @@ variable "write_policy_arns" {
   validation {
     condition = alltrue([
       for arn in var.write_policy_arns :
-      !can(regex(":(AdministratorAccess|PowerUserAccess|ReadOnlyAccess)$", arn))
+      !can(regex("[:/](AdministratorAccess|PowerUserAccess|ReadOnlyAccess)$", arn))
     ])
     error_message = "write_policy_arns rejects AdministratorAccess, PowerUserAccess, and ReadOnlyAccess: the write hat must be scoped to the control's resource set, never broad managed policies (§2.2)."
   }

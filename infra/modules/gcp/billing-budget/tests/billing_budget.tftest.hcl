@@ -5,12 +5,12 @@
 mock_provider "google" {}
 
 variables {
-  org              = "acme"
-  env              = "dev"
-  billing_account  = "billing"
+  org             = "acme"
+  env             = "dev"
+  billing_account = "billing"
   mandatory_labels = {
-    owner               = "platform-engineering"
-    "cost-center"       = "0123"
+    owner                 = "platform-engineering"
+    "cost-center"         = "0123"
     "data-classification" = "internal"
     compliance            = "soc2"
   }

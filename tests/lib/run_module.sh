@@ -114,234 +114,18 @@ else
   fail "README cites neither build.mdc nor a framework"; FAILURES=$((FAILURES + 1))
 fi
 
-# 9. adversarial fixtures: variable validation + lifecycle preconditions must
-# actually REJECT hostile inputs, not just document the rule. Each fixture is a
-# minimal root module that is EXPECTED to fail plan-time validation; a fixture
-# that unexpectedly passes is the failure. (Plan-time only, -backend=false,
-# never touches a cloud.)
-FIXDIR="$(mktemp -d)"
-trap 'rm -rf "$FIXDIR"' EXIT
-fixture_fail_expected() { # $1=fixture name, $2=main.tf body
-  local fixture_name="$1"
-  local body="$2"
-  local root="$FIXDIR/$NAME-$fixture_name"
-  mkdir -p "$root"
-  printf '%s\n' "$body" > "$root/main.tf"
-  # NOTE: the subshell MUST stay inside the `if` condition — under `set -e`
-  # a bare failing subshell would kill the script before `$?` is ever read.
-  if ( cd "$root" && terraform init -input=false -backend=false >/dev/null 2>&1 \
-    && terraform validate -no-color >/dev/null 2>&1 ); then
-    fail "adversarial fixture unexpectedly ACCEPTED: $fixture_name"; FAILURES=$((FAILURES + 1))
-  else
-    pass "adversarial fixture rejected: $fixture_name"
-  fi
-}
-
-case "$CLOUD/$NAME" in
-  aws/identity-oidc)
-    fixture_fail_expected "broad-admin-attach" '
-      module "u" { source = "../../infra/modules/aws/identity-oidc"
-        org = "acme" env = "dev" github_org = "acme" github_repo = "infra"
-        enable_elevated_role = true
-        write_policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"] }'
-    fixture_fail_expected "broad-poweruser-attach" '
-      module "u" { source = "../../infra/modules/aws/identity-oidc"
-        org = "acme" env = "dev" github_org = "acme" github_repo = "infra"
-        enable_elevated_role = true
-        write_policy_arns = ["arn:aws:iam::aws:policy/PowerUserAccess"] }'
-    fixture_fail_expected "glob-read-trust" '
-      module "u" { source = "../../infra/modules/aws/identity-oidc"
-        org = "acme" env = "dev" github_org = "acme" github_repo = "infra"
-        read_trust_subject_pattern = "*" }'
-    fixture_fail_expected "glob-write-trust" '
-      module "u" { source = "../../infra/modules/aws/identity-oidc"
-        org = "acme" env = "dev" github_org = "acme" github_repo = "infra"
-        write_trust_subject_pattern = "*" }'
-    fixture_fail_expected "empty-thumbprints" '
-      module "u" { source = "../../infra/modules/aws/identity-oidc"
-        org = "acme" env = "dev" github_org = "acme" github_repo = "infra"
-        github_oidc_thumbprints = [] }'
-    ;;
-  aws/permissions-boundary)
-    fixture_fail_expected "write-verb-in-read-ceiling" '
-      module "u" { source = "../../infra/modules/aws/permissions-boundary"
-        org = "acme" env = "dev"
-        boundary_read_actions = ["s3:Get*", "s3:PutObject"]
-        boundary_write_actions = ["s3:PutBucketPublicAccessBlock"] }'
-    fixture_fail_expected "star-in-write-ceiling" '
-      module "u" { source = "../../infra/modules/aws/permissions-boundary"
-        org = "acme" env = "dev" boundary_write_actions = ["*"] }'
-    fixture_fail_expected "iam-wildcard-in-write-ceiling" '
-      module "u" { source = "../../infra/modules/aws/permissions-boundary"
-        org = "acme" env = "dev" boundary_write_actions = ["iam:*"] }'
-    fixture_fail_expected "trailing-star-only-in-read" '
-      module "u" { source = "../../infra/modules/aws/permissions-boundary"
-        org = "acme" env = "dev"
-        boundary_read_actions = ["iam:SimulatePrincipalPolicy", "s3:*"]
-        boundary_write_actions = ["iam:Get*"] }'
-    ;;
-  aws/cloudtrail-org)
-    fixture_fail_expected "invalid-trail-name-chars" '
-      module "u" { source = "../../infra/modules/aws/cloudtrail-org"
-        org = "acme" env = "dev" trail_name = "bad_name!" }'
-    ;;
-  aws/finops-budget)
-    fixture_fail_expected "empty-alerts" '
-      module "u" { source = "../../infra/modules/aws/finops-budget"
-        org = "acme" env = "dev" monthly_limit = 100
-        alert_sns_topic_arns = [] alert_email_addresses = [] }'
-    fixture_fail_expected "missing-cost-tags" '
-      module "u" { source = "../../infra/modules/aws/finops-budget"
-        org = "acme" env = "dev" monthly_limit = 100
-        alert_email_addresses = ["team@example.com"] mandatory_tags = {} }'
-    fixture_fail_expected "partial-cost-tags" '
-      module "u" { source = "../../infra/modules/aws/finops-budget"
-        org = "acme" env = "dev" monthly_limit = 100
-        alert_email_addresses = ["team@example.com"]
-        mandatory_tags = { "owner" = "platform-engineering" } }'
-    fixture_fail_expected "negative-limit" '
-      module "u" { source = "../../infra/modules/aws/finops-budget"
-        org = "acme" env = "dev" monthly_limit = -1
-        alert_email_addresses = ["team@example.com"] }'
-    fixture_fail_expected "alert-threshold-too-high" '
-      module "u" { source = "../../infra/modules/aws/finops-budget"
-        org = "acme" env = "dev" monthly_limit = 100 alert_threshold_percent = 101
-        alert_email_addresses = ["team@example.com"] }'
-    ;;
-  gcp/billing-budget)
-    fixture_fail_expected "missing-cost-labels" '
-      module "u" { source = "../../infra/modules/gcp/billing-budget"
-        org = "acme" env = "dev" billing_account = "billing" mandatory_labels = {} }'
-    fixture_fail_expected "partial-cost-labels" '
-      module "u" { source = "../../infra/modules/gcp/billing-budget"
-        org = "acme" env = "dev" billing_account = "billing"
-        mandatory_labels = { "owner" = "platform-engineering" } }'
-    ;;
-  azure/cost-budget)
-    fixture_fail_expected "missing-cost-tags" '
-      module "u" { source = "../../infra/modules/azure/cost-budget"
-        org = "acme" env = "dev" subscription_id = "00000000-0000-0000-0000-000000000000"
-        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
-        mandatory_tags = {} }'
-    fixture_fail_expected "partial-cost-tags" '
-      module "u" { source = "../../infra/modules/azure/cost-budget"
-        org = "acme" env = "dev" subscription_id = "00000000-0000-0000-0000-000000000000"
-        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
-        mandatory_tags = { "owner" = "platform-engineering" } }'
-    ;;
-  oci/budget)
-    fixture_fail_expected "missing-cost-tags" '
-      module "u" { source = "../../infra/modules/oci/budget"
-        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
-        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
-        freeform_tags = {} }'
-    fixture_fail_expected "partial-cost-tags" '
-      module "u" { source = "../../infra/modules/oci/budget"
-        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
-        monthly_limit = 100 alert_email_addresses = ["team@example.com"]
-        freeform_tags = { "owner" = "platform-engineering" } }'
-    ;;
-  aws/s3-public-access)
-    fixture_fail_expected "empty-org" '
-      module "u" { source = "../../infra/modules/aws/s3-public-access"
-        org = "" env = "dev" }'
-    ;;
-  aws/resource-scheduler)
-    fixture_fail_expected "asg-count-overflow" '
-      module "u" { source = "../../infra/modules/aws/resource-scheduler"
-        org = "acme" env = "dev"
-        autoscaling_group_names = ["asg-1", "asg-2"]
-        scale_down_min = 5 scale_down_max = 3 }'
-    ;;
-  aws/scp-deny-baseline)
-    fixture_fail_expected "empty-deny-actions" '
-      module "u" { source = "../../infra/modules/aws/scp-deny-baseline"
-        org = "acme" env = "dev" deny_actions = [] }'
-    fixture_fail_expected "full-aws-access-in-deny" '
-      module "u" { source = "../../infra/modules/aws/scp-deny-baseline"
-        org = "acme" env = "dev" deny_actions = ["FullAWSAccess"] }'
-    ;;
-  aws/rds-guardrails)
-    fixture_fail_expected "public-access" '
-      module "u" { source = "../../infra/modules/aws/rds-guardrails"
-        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
-        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
-        username = "admin" password = "bad"
-        db_subnet_group_name = "default" vpc_security_group_ids = []
-        publicly_accessible = true }'
-    fixture_fail_expected "missing-password" '
-      module "u" { source = "../../infra/modules/aws/rds-guardrails"
-        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
-        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
-        username = "admin" password = "" db_subnet_group_name = "default"
-        vpc_security_group_ids = [] }'
-    fixture_fail_expected "bad-storage" '
-      module "u" { source = "../../infra/modules/aws/rds-guardrails"
-        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
-        instance_class = "db.t4g.micro" allocated_storage = 1 db_name = "app"
-        username = "admin" password = "bad" db_subnet_group_name = "default"
-        vpc_security_group_ids = [] }'
-    fixture_fail_expected "backup-retention-overflow" '
-      module "u" { source = "../../infra/modules/aws/rds-guardrails"
-        org = "acme" env = "dev" engine = "postgres" engine_version = "15"
-        instance_class = "db.t4g.micro" allocated_storage = 20 db_name = "app"
-        username = "admin" password = "bad" db_subnet_group_name = "default"
-        vpc_security_group_ids = [] backup_retention_period = 99 }'
-    ;;
-  azure/cis-initiative)
-    fixture_fail_expected "empty-built-in-id" '
-      module "u" { source = "../../infra/modules/azure/cis-initiative"
-        org = "acme" env = "dev" subscription_id = "/subscriptions/00000000-0000-0000-0000-000000000000"
-        built_in_id = "" }'
-    fixture_fail_expected "empty-subscription" '
-      module "u" { source = "../../infra/modules/azure/cis-initiative"
-        org = "acme" env = "dev" subscription_id = "" }'
-    ;;
-  aws/alarms-baseline)
-    fixture_fail_expected "empty-destination" '
-      module "u" { source = "../../infra/modules/aws/alarms-baseline"
-        org = "acme" env = "dev" alarm_action_arns = [] }'
-    fixture_fail_expected "period-too-short" '
-      module "u" { source = "../../infra/modules/aws/alarms-baseline"
-        org = "acme" env = "dev" alarm_action_arns = ["arn:aws:sns:us-east-1:123456789012:alerts"]
-        period = 30 }'
-    fixture_fail_expected "bad-treatment" '
-      module "u" { source = "../../infra/modules/aws/alarms-baseline"
-        org = "acme" env = "dev" alarm_action_arns = ["arn:aws:sns:us-east-1:123456789012:alerts"]
-        treat_missing_data = "explode" }'
-    ;;
-  gcp/alert-policies)
-    fixture_fail_expected "empty-email" '
-      module "u" { source = "../../infra/modules/gcp/alert-policies"
-        org = "acme" env = "dev" project_id = "project" notification_email = "" }'
-    fixture_fail_expected "bad-comparison" '
-      module "u" { source = "../../infra/modules/gcp/alert-policies"
-        org = "acme" env = "dev" project_id = "project"
-        notification_email = "alerts@example.com" comparison = "GREATER" }'
-    ;;
-  azure/monitor-alerts)
-    fixture_fail_expected "empty-email" '
-      module "u" { source = "../../infra/modules/azure/monitor-alerts"
-        org = "acme" env = "dev" resource_group_name = "rg" target_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
-        notification_email = "" }'
-    fixture_fail_expected "bad-operator" '
-      module "u" { source = "../../infra/modules/azure/monitor-alerts"
-        org = "acme" env = "dev" resource_group_name = "rg" target_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
-        notification_email = "alerts@example.com" operator = "Always" }'
-    ;;
-  oci/monitor-alerts)
-    fixture_fail_expected "empty-query" '
-      module "u" { source = "../../infra/modules/oci/monitor-alerts"
-        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
-        metric_compartment_id = "ocid1.compartment.oc1..example"
-        destination_ocid = "ocid1.onstopic.oc1..example" query = "" }'
-    fixture_fail_expected "bad-severity" '
-      module "u" { source = "../../infra/modules/oci/monitor-alerts"
-        org = "acme" env = "dev" tenancy_ocid = "ocid1.tenancy.oc1..example"
-        metric_compartment_id = "ocid1.compartment.oc1..example"
-        destination_ocid = "ocid1.onstopic.oc1..example" severity = "MAJOR" }'
-    ;;
-esac
+# 9. Adversarial behaviour is tested natively, not here. The old inline
+# `fixture_fail_expected` bodies (40 of them) were single-line `module "u" { a = 1 b = 2 }`
+# blocks, which Terraform rejects as a SYNTAX error; the harness treated any
+# init/validate failure as "rejected", so every PASS proved nothing and the
+# modules' own rules were never reached. Hostile inputs now live in each module's
+# tests/*.tftest.hcl (`expect_failures`, mock_provider, plan-only) and run in
+# check 11 below. A module that declares validation/precondition rules but ships
+# no tftest is surfaced here so the gap stays visible.
+if grep -Eq 'validation \{|precondition \{|postcondition \{' main.tf variables.tf 2>/dev/null \
+   && ! compgen -G "tests/*.tftest.hcl" >/dev/null; then
+  info "has validation/precondition rules but no tests/*.tftest.hcl (untested rules)"
+fi
 
 # 10. Identity modules follow the two-hat interface convention (backlog I2):
 # one standing read hat, one opt-in elevated hat, and outputs for both.
@@ -368,6 +152,18 @@ case "$CLOUD/$NAME" in
     fi
     ;;
 esac
+
+# 11. Native `terraform test` fixtures (mock_provider, plan-only, no creds).
+# Runs any tests/*.tftest.hcl shipped with the module; modules without one are
+# unaffected. This is the per-resource layer above the structural gates.
+if compgen -G "tests/*.tftest.hcl" >/dev/null; then
+  if tf_out="$(terraform test -no-color 2>&1)"; then
+    pass "terraform test ($(printf '%s\n' "$tf_out" | grep -Eo '[0-9]+ passed' | head -1))"
+  else
+    printf '%s\n' "$tf_out" >&2
+    fail "terraform test failed"; FAILURES=$((FAILURES + 1))
+  fi
+fi
 
 if [[ "$FAILURES" -gt 0 ]]; then
   printf -- '--- %s/%s: %d check(s) FAILED ---\n' "$CLOUD" "$NAME" "$FAILURES" >&2

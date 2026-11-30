@@ -5,9 +5,10 @@
 data "aws_partition" "current" {}
 
 resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = var.github_oidc_thumbprints
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+  # null (not []) lets AWS compute the thumbprint from the trusted root CA.
+  thumbprint_list = length(var.github_oidc_thumbprints) > 0 ? var.github_oidc_thumbprints : null
 }
 
 locals {
@@ -83,7 +84,7 @@ resource "aws_iam_role_policy_attachment" "write" {
     # least privilege stops being advisory and becomes structural.
     precondition {
       condition = alltrue([
-        !can(regex(":(AdministratorAccess|PowerUserAccess|ReadOnlyAccess)$", var.write_policy_arns[count.index])),
+        !can(regex("[:/](AdministratorAccess|PowerUserAccess|ReadOnlyAccess)$", var.write_policy_arns[count.index])),
       ])
       error_message = "Refusing broad managed policy on the JIT write role: the elevated hat must stay scoped to the control's resource set (§2.2)."
     }

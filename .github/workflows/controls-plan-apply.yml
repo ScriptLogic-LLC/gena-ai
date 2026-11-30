@@ -44,6 +44,13 @@ on:
         required: false
         default: 'false'
 
+# `shell: bash` makes every `run:` step `bash -eo pipefail`. Without it GitHub's
+# default is `bash -e` (no pipefail), so `cmd | tee file` returns tee's exit code
+# and a failing GATING judge would report green.
+defaults:
+  run:
+    shell: bash
+
 permissions:
   id-token: write        # OIDC => short-lived cloud credentials (no static keys)
   contents: read
@@ -89,6 +96,7 @@ jobs:
 
       - name: Module contract suite (tests/run_all.sh)
         run: |
+          mkdir -p reports
           bash tests/run_all.sh 2>&1 | tee reports/contract-suite.out
           echo "contract suite passed (see reports/contract-suite.out)" >> "$GITHUB_STEP_SUMMARY"
 
@@ -171,22 +179,31 @@ jobs:
           path: '.'
         continue-on-error: true
 
-      # --- Policy judge: Conftest / OPA on plan JSON (ADVISORY — default OFF) ---
-      - name: "Policy judge: Conftest (ADVISORY)"
-        if: ${{ vars.TG_JUDGE_CONFTEST == 'true' }}
+      # --- Policy judge: Conftest / OPA (GATING — default ON) ---
+      # Two parts. (1) `conftest verify` runs the Rego unit tests against mock plan
+      # JSON: hermetic, no cloud creds, so it GATES. (2) The real-plan evaluation
+      # needs credentials the read-only stage may lack, so it only runs when plan
+      # JSON exists and a `deny` hit fails the job (`warn` stays advisory).
+      # Set TG_JUDGE_CONFTEST=false to disable. (The old instrumenta/conftest v1.0.0
+      # download URL returns 404 — conftest lives at open-policy-agent/conftest.)
+      - name: "Policy judge: Conftest (GATING)"
+        if: ${{ vars.TG_JUDGE_CONFTEST != 'false' }}
         id: conftest
-        continue-on-error: true
         run: |
-          echo "## Policy judge: Conftest (ADVISORY)" >> "$GITHUB_STEP_SUMMARY"
-          wget -q https://github.com/instrumenta/conftest/releases/download/v1.0.0/conftest_1.0.0_Linux_x86_64.tar.gz -O /tmp/conftest.tar.gz
+          echo "## Policy judge: Conftest (GATING)" >> "$GITHUB_STEP_SUMMARY"
+          CT=0.71.1
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CT}/conftest_${CT}_Linux_x86_64.tar.gz" -o /tmp/conftest.tar.gz
           tar -xzf /tmp/conftest.tar.gz -C /tmp conftest
           mkdir -p reports
-          # Conftest evaluates infra/.conftest/policies/*.rego against every plan JSON.
-          # Run the plan first (terraform show -json needs no cloud creds on a saved plan).
-          (cd infra && terragrunt run-all plan -out=tfplan.binary 2>/dev/null || true)
-          find infra -name tfplan.binary -exec sh -c 'terraform show -json "$1" > "${1%.binary}.json"' _ {} \; 2>/dev/null || true
-          find infra -name tfplan.json -exec /tmp/conftest test --policy infra/.conftest/policies --all-namespaces {} \; 2>&1 | tee reports/conftest.out || true
-          echo "Conftest complete (advisory)." >> "$GITHUB_STEP_SUMMARY"
+          /tmp/conftest verify --policy infra/.conftest/policies 2>&1 | tee reports/conftest.out
+          plans="$(find infra -name tfplan.json 2>/dev/null)"
+          if [ -n "$plans" ]; then
+            # shellcheck disable=SC2086
+            /tmp/conftest test --policy infra/.conftest/policies --all-namespaces $plans 2>&1 | tee -a reports/conftest.out
+          else
+            echo "no tfplan.json present — plan-JSON evaluation skipped (policy unit tests still gated)" | tee -a reports/conftest.out
+          fi
+          echo "Conftest passed (policy unit tests + deny rules)." >> "$GITHUB_STEP_SUMMARY"
 
       # --- Integration judge: Terratest (ADVISORY — default OFF, needs AWS dev creds) ---
       - name: "Integration judge: Terratest (ADVISORY)"
